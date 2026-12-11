@@ -2,7 +2,7 @@
 
 Energy-transition charts and a live MISO grid page.
 
-## site/index.html — live page for GitHub Pages
+## docs/index.html — live page for GitHub Pages (served from /docs)
 - Single static file. In the visitor's browser it fetches MISO's public API
   (https://public-api.misoenergy.org/api/..., CORS allows any origin) every 5 minutes.
 - Endpoints used: FuelMix/Today, WindSolar/GetCombined, RealTimeTotalLoad,
@@ -13,13 +13,25 @@ Energy-transition charts and a live MISO grid page.
 - Demand "actual" = RealTimeTotalLoad.FiveMinTotalLoad (measured); forecast = MediumTermLoadForecast.
   ClearedMW is NOT actual demand.
 
+- Power plant map section reads docs/data/miso_plants.json and docs/data/us-states.json
+  (same folder, so it must be served over http, not opened as a file://).
+  States are drawn through d3.geoTransform (planar) because the outline file's ring winding
+  inverts them under d3's spherical geoPath.
+
+### Weekly plant-map update (GitHub Actions)
+- .github/workflows/update-plants.yml runs Mondays 13:17 UTC (and on demand from the Actions tab).
+- It runs scripts/update_plants.py, which reads https://www.eia.gov/electricity/data/eia860m/,
+  takes the newest generator file that is really posted (EIA sometimes lists a link before the file
+  exists; the script checks for an .xlsx zip signature), filters Balancing Authority Code == MISO,
+  and rewrites docs/data/miso_plants.json. The workflow commits only if the file changed.
+- EIA publishes 860M monthly, so most weekly runs change nothing.
+
 ### Deploy
-- Local folder: ~/Documents/Projects/miso-grid (git, branch main). Repo name: `miso-grid`.
-- .github/workflows/pages.yml publishes the site/ folder (only) to GitHub Pages on every push to
-  main that touches site/. Pages source must be set to "GitHub Actions" (Settings -> Pages), not
-  "Deploy from a branch" (branch deploys can only serve / or /docs, not /site).
-- Live at https://<user>.github.io/miso-grid/
-- Preview locally: `python3 -m http.server -d site 8000`, then open http://localhost:8000/
+- Local folder: ~/Documents/Projects/miso-grid (git, branch main).
+- Public repo https://github.com/ejtastad/miso-grid, Pages: Deploy from a branch -> main, folder /docs.
+- Live at https://ejtastad.github.io/miso-grid/ — every push to main republishes it,
+  including the weekly plant-map commit.
+- Preview locally: `python3 -m http.server -d docs 8000`, then open http://localhost:8000/
 
 ## scripts/ — chart generators (Python, matplotlib, pandas)
 - grid_charts.py: per-state generation mix charts (styles A and C) from EIA annual_generation_state.xlsx.

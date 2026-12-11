@@ -103,12 +103,27 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
   <div class="chart" id="c-hubs" style="min-height:230px"></div>
 </section>
 
+
+<style>
+#c-map{min-height:300px}
+#c-map svg .st{fill:var(--grid);stroke:var(--mute);stroke-opacity:.55;stroke-width:.8}
+#c-map svg .pl{stroke:var(--panel);stroke-width:.4;fill-opacity:.85}
+#c-map svg .pl:hover{stroke:var(--ink);stroke-width:1.2}
+.maplegend li b{font-weight:500;color:var(--ink)}
+</style>
+<section class="card" id="plants">
+  <h2>Power plants on the MISO grid</h2>
+  <p class="sub" id="map-sub">Every operating plant that reports to MISO, sized by capacity and colored by fuel.</p>
+  <ul class="legend maplegend" id="map-legend"></ul>
+  <div class="chart" id="c-map"></div>
+  <p class="sub" id="map-note"></p>
+</section>
 <style>
 footer{color:var(--mute);font-size:13px;line-height:1.55;max-width:80ch}
 footer a{color:inherit}
 </style>
 <footer>
-  <p>Data: MISO's public real-time data (<a href="https://public-api.misoenergy.org/">public-api.misoenergy.org</a>), fetched by your browser each time the page refreshes. MISO reports in Eastern Standard Time; times here are shown in Central time. Generation shares leave out imports and battery charging. MISO is the grid operator for 15 central U.S. states from Minnesota to Louisiana, plus Manitoba. Not affiliated with MISO.</p>
+  <p>Data: MISO's public real-time data (<a href="https://public-api.misoenergy.org/">public-api.misoenergy.org</a>), fetched by your browser each time the page refreshes. MISO reports in Eastern Standard Time; times here are shown in Central time. Generation shares leave out imports and battery charging. MISO is the grid operator for 15 central U.S. states from Minnesota to Louisiana, plus Manitoba. Power plant map: EIA Form 860M (Preliminary Monthly Electric Generator Inventory), refreshed weekly. Not affiliated with MISO.</p>
 </footer>
 </main>
 
@@ -318,9 +333,60 @@ async function load() {
   drawAll();
 }
 
+
+// ---------- power plant map (data/miso_plants.json, refreshed by a weekly GitHub Action) ----------
+const FUELCOL = {'Coal': 'var(--coal)', 'Natural gas': 'var(--gas)', 'Nuclear': 'var(--nuc)', 'Wind': 'var(--wind)', 'Solar': 'var(--sol)',
+  'Hydro': '#1f5fa8', 'Storage': 'var(--bat)', 'Oil, biomass & other': 'var(--oth)'};
+let mapData = null;
+async function loadMap() {
+  try {
+    const [p, s] = await Promise.all([fetch('data/miso_plants.json').then((r) => r.json()), fetch('data/us-states.json').then((r) => r.json())]);
+    mapData = {p, s};
+    const ul = $('map-legend'); ul.replaceChildren();
+    for (const f of p.fuels) {
+      const li = document.createElement('li'); const i = document.createElement('i'); i.style.background = FUELCOL[f];
+      const b = document.createElement('b'); b.textContent = f;
+      li.append(i, b, ` ${p.gw[f].toFixed(1)} GW`); ul.append(li);
+    }
+    const tot = Object.values(p.gw).reduce((a, b) => a + b, 0);
+    $('map-sub').textContent = `${p.plant_count.toLocaleString()} operating plants that report to MISO, ${Math.round(tot)} GW of capacity, as of ${p.as_of}. Dots are sized by capacity and colored by fuel.`;
+    $('map-note').textContent = `Capacity is the maximum a plant can produce, not what it generates on average. A plant with more than one fuel gets a dot for each. Storage = batteries and pumped hydro. Data: EIA-860M, ${p.as_of}; checked weekly.`;
+    drawMap();
+  } catch (e) { console.warn('map', e); fail($('c-map'), 'the plant map'); }
+}
+function drawMap() {
+  if (!mapData) return;
+  const el = $('c-map'), {p, s} = mapData;
+  const W = el.clientWidth || 800, H = Math.round(Math.min(W * 1.05, 760));
+  el.replaceChildren();
+  const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img')
+    .attr('aria-label', 'Map of power plants in the MISO grid, sized by capacity and colored by fuel');
+  const tip = d3.select(el).append('div').attr('class', 'tip').style('display', 'none');
+  const pts = {type: 'MultiPoint', coordinates: p.plants.map((d) => [d[0], d[1]])};
+  const proj = d3.geoAlbers().fitExtent([[10, 10], [W - 10, H - 10]], pts);
+  // draw states through a planar transform so ring winding in the outline file can't invert them
+  const path = d3.geoPath(d3.geoTransform({point(x, y) { const q = proj([x, y]); if (q) this.stream.point(q[0], q[1]); }}));
+  svg.append('g').selectAll('path').data(s.features.filter((f) => !['Alaska', 'Hawaii', 'Puerto Rico'].includes(f.properties.name)))
+    .join('path').attr('class', 'st').attr('d', path);
+  const k = Math.max(0.45, W / 1100);
+  svg.append('g').selectAll('circle').data(p.plants).join('circle').attr('class', 'pl')
+    .attr('cx', (d) => proj([d[0], d[1]])[0]).attr('cy', (d) => proj([d[0], d[1]])[1])
+    .attr('r', (d) => Math.max(1.2, Math.sqrt(d[2]) * 0.42 * k)).style('fill', (d) => FUELCOL[p.fuels[d[3]]])
+    .on('pointerenter pointermove', (ev, d) => {
+      const [x, y] = d3.pointer(ev, el);
+      tip.style('display', null).selectAll('*').remove();
+      tip.append('div').append('b').text(d[4]);
+      tip.append('div').text(`${p.fuels[d[3]]} · ${d[2].toLocaleString()} MW · ${d[5]}`);
+      const w = tip.node().offsetWidth;
+      tip.style('left', `${x > W / 2 ? x - w - 12 : x + 12}px`).style('top', `${Math.max(0, y - 20)}px`);
+    })
+    .on('pointerleave', () => tip.style('display', 'none'));
+}
+
 $('refresh').addEventListener('click', load);
-let rt; new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(drawAll, 120); }).observe(document.querySelector('main'));
+let rt; new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { drawAll(); drawMap(); }, 120); }).observe(document.querySelector('main'));
 load();
+loadMap();
 setInterval(load, 5 * 60 * 1000);
 }
 </script>
