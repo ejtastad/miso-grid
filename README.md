@@ -4,6 +4,6 @@ A live view of the Midcontinent ISO power grid: generation by fuel, wind and sol
 demand, and wholesale prices at each trading hub. Data comes straight from MISO's public API
 and refreshes every 5 minutes in your browser.
 
-The page lives in `docs/` and is served by GitHub Pages. A weekly GitHub Action refreshes the power plant map from EIA's monthly generator inventory (EIA-860M).
+The page lives in `docs/` and is served by GitHub Pages. A weekly GitHub Action refreshes the power plant map from EIA's monthly generator inventory (EIA-860M). A daily GitHub Action adds the previous day to the week, month and year views (generation by fuel and marginal energy cost) from MISO's market reports.
 
 Not affiliated with MISO.

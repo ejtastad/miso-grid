@@ -18,6 +18,24 @@ Energy-transition charts and a live MISO grid page.
   States are drawn through d3.geoTransform (planar) because the outline file's ring winding
   inverts them under d3's spherical geoPath.
 
+- Generation chart has Today / Week / Month / Year buttons and a marginal energy cost (MEC) line on a
+  right-hand $/MWh axis, drawn last with a panel-colored halo so it stays visible over the areas.
+  MEC = LMP - MLC - MCC (identical at every node). Rare spikes are clamped at the chart edge and named
+  in the note under the chart.
+  - Today: MISO only serves today's 5-minute ex-post prices for all ~2,600 nodes at once
+    (MarketPricing/GetRealTimeFiveMinExPost/Rolling, ~8 MB gzipped by evening), so the page streams it
+    once and keeps only MINN.HUB, then appends from .../Current (~40 KB) every 5 minutes.
+  - Week (hourly), Month and Year (daily averages) read docs/data/miso_history.json.
+
+### Daily history update (GitHub Actions)
+- .github/workflows/update-history.yml runs daily 12:41 UTC (and on demand). It runs
+  scripts/update_history.py, which fills in missing market days from MISO's market reports:
+  YYYYMMDD_sr_gfm.xlsx (real-time fuel mix by hour; the file date is the PUBLISH date, it covers the
+  day before) and YYYYMMDD_rt_lmp_final.csv, else _prelim.csv (hourly LMP/MCC/MLC per node; MEC = median
+  over the hubs). Preliminary prices are upgraded to final for 21 days. Hydro is counted as Other,
+  like MISO's live fuel mix. Daily rows are kept forever; hourly rows for the last 8 days.
+- Both data workflows share the concurrency group `data-commit` so their pushes don't race.
+
 ### Weekly plant-map update (GitHub Actions)
 - .github/workflows/update-plants.yml runs Mondays 13:17 UTC (and on demand from the Actions tab).
 - It runs scripts/update_plants.py, which reads https://www.eia.gov/electricity/data/eia860m/,
@@ -30,7 +48,7 @@ Energy-transition charts and a live MISO grid page.
 - Local folder: ~/Documents/Projects/miso-grid (git, branch main).
 - Public repo https://github.com/ejtastad/miso-grid, Pages: Deploy from a branch -> main, folder /docs.
 - Live at https://ejtastad.github.io/miso-grid/ — every push to main republishes it,
-  including the weekly plant-map commit.
+  including the data commits from both workflows.
 - Preview locally: `python3 -m http.server -d docs 8000`, then open http://localhost:8000/
 
 ## scripts/ — chart generators (Python, matplotlib, pandas)

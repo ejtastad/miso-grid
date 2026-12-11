@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: data-commit         # don't race another data job's push
+  cancel-in-progress: false
+
 jobs:
   update:
     runs-on: ubuntu-latest

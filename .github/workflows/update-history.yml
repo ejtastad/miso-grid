@@ -1,0 +1,36 @@
+name: Update MISO history
+
+on:
+  schedule:
+    - cron: "41 12 * * *"   # daily 12:41 UTC; MISO posts the previous day's reports by about 11:20 UTC
+  workflow_dispatch:         # "Run workflow" button on the Actions tab
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data-commit         # don't race another data job's push
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pandas openpyxl
+      - run: python scripts/update_history.py
+      - name: Commit if the data changed
+        run: |
+          if git diff --quiet -- docs/data/miso_history.json && [ -z "$(git ls-files --others -- docs/data/miso_history.json)" ]; then
+            echo "No new MISO history"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+            git add docs/data/miso_history.json
+            git commit -m "Update MISO week/month/year history"
+            git pull --rebase
+            git push
+          fi
