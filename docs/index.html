@@ -303,8 +303,8 @@ function drawMix() {
     svg.append('path').datum(mec).attr('class', 'mec-halo').attr('d', line);
     svg.append('path').datum(mec).attr('class', 'mec-line').attr('d', line);
     const [b0, b1] = y2.domain();
-    if (mx > b1) note += ` Brief spikes run off the top of the chart (highest ${usd(mx)}).`;
-    if (mn < b0) note += ` Brief dips run off the bottom (lowest ${usd(mn)}).`;
+    if (mx > b1) note += ` Price spikes run off the top of the chart (highest ${usd(mx)}).`;
+    if (mn < b0) note += ` Price dips run off the bottom of the chart (lowest ${usd(mn)}).`;
   } else if (kind === 'live') {
     note = state.mecErr ? 'Couldn\'t load today\'s marginal energy cost from MISO. It will retry in 5 minutes.' : 'Loading today\'s marginal energy cost…';
   }
