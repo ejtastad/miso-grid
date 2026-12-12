@@ -8,7 +8,7 @@ Energy-transition charts and a live MISO grid page.
 - Endpoints used: FuelMix/Today, WindSolar/GetCombined, RealTimeTotalLoad,
   MarketPricing/GetExAnteLmp, Snapshot.
 - MISO timestamps are Eastern Standard Time all year (UTC-5); the page shows Central time.
-- Loads d3 7.9.0 from cdnjs and Fira Sans from Google Fonts.
+- Loads d3 7.9.0 from cdnjs (pinned with a Subresource Integrity hash) and Fira Sans from Google Fonts.
 - Partly reported 5-minute fuel-mix intervals (total < 60% of the day's median) are skipped.
 - Demand "actual" = RealTimeTotalLoad.FiveMinTotalLoad (measured); forecast = MediumTermLoadForecast.
   ClearedMW is NOT actual demand.
@@ -45,7 +45,7 @@ Energy-transition charts and a live MISO grid page.
 - EIA publishes 860M monthly, so most weekly runs change nothing.
 
 ### Deploy
-- Local folder: ~/Documents/Projects/miso-grid (git, branch main).
+- Git branch: main. Commits use the GitHub no-reply email (repo-local git config), not a personal address.
 - Public repo https://github.com/ejtastad/miso-grid, Pages: Deploy from a branch -> main, folder /docs.
 - Live at https://ejtastad.github.io/miso-grid/ — every push to main republishes it,
   including the data commits from both workflows.
