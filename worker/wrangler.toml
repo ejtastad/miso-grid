@@ -1,0 +1,13 @@
+# Cloudflare Worker that serves the grid page's live data. See worker/README.md.
+name = "grid-proxy"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[triggers]
+# must match GROUPS in src/index.js: NYISO at minute 2, 7, ...; ISO-NE and MISO at 3, 8, ...
+crons = ["2-59/5 * * * *", "3-59/5 * * * *"]
+
+[[kv_namespaces]]
+binding = "GRID"
+id = "REPLACE_WITH_KV_ID"   # from: npx wrangler kv namespace create GRID

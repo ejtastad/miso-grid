@@ -1,4 +1,4 @@
-name: Update MISO plant map
+name: Update plant maps
 
 on:
   schedule:
@@ -24,12 +24,12 @@ jobs:
       - run: python scripts/update_plants.py
       - name: Commit if the data changed
         run: |
-          if git diff --quiet -- docs/data/miso_plants.json; then
+          if git diff --quiet -- docs/data/ && [ -z "$(git ls-files --others --exclude-standard docs/data)" ]; then
             echo "No new EIA-860M data"
           else
             git config user.name "github-actions[bot]"
             git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-            git add docs/data/miso_plants.json
-            git commit -m "Update MISO plant map from EIA-860M"
+            git add docs/data/*_plants.json
+            git commit -m "Update plant maps from EIA-860M"
             git push
           fi

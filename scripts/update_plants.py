@@ -1,6 +1,6 @@
-"""Download EIA's latest EIA-860M generator inventory and write MISO plant data for the website map.
+"""Download EIA's latest EIA-860M generator inventory and write each grid's plant data for the website map.
 
-Output: docs/data/miso_plants.json
+Output: docs/data/<grid>_plants.json for every grid in GRIDS (miso, nyiso, isone, pjm)
   {"as_of": "...", "source": url, "updated": iso, "fuels": [...], "gw": {fuel: GW},
    "plants": [[lon, lat, mw, fuel_index, name, state], ...]}
 Run from the repo root:  python scripts/update_plants.py
@@ -11,7 +11,8 @@ from pathlib import Path
 import pandas as pd
 
 PAGE = "https://www.eia.gov/electricity/data/eia860m/"
-OUT = Path("docs/data/miso_plants.json")
+GRIDS = {"miso": "MISO", "nyiso": "NYIS", "isone": "ISNE", "pjm": "PJM"}   # grid -> EIA balancing authority code
+OUT = {k: Path(f"docs/data/{k}_plants.json") for k in GRIDS}
 UA = {"User-Agent": "Mozilla/5.0 (miso-grid map updater)"}
 FUELS = ["Coal", "Natural gas", "Nuclear", "Wind", "Solar", "Hydro", "Storage", "Oil, biomass & other"]
 COAL = {"BIT", "SUB", "LIG", "RC", "PC", "SGC", "WC", "ANT"}
@@ -39,11 +40,11 @@ def main():
     links = re.findall(r'href="([^"]*generator\d{4}\.xlsx)"', html)
     if not links:
         sys.exit("No EIA-860M file link found on " + PAGE)
-    old = json.loads(OUT.read_text()) if OUT.exists() else {}
+    olds = [json.loads(f.read_text()).get("source") if f.exists() else None for f in OUT.values()]
     url = raw = None
     for link in links:  # newest first; EIA sometimes lists a file before it is posted
         u = "https://www.eia.gov" + link if link.startswith("/") else link
-        if old.get("source") == u and "--force" not in sys.argv:
+        if all(o == u for o in olds) and "--force" not in sys.argv:
             print("Already up to date:", u.rsplit("/", 1)[-1])
             return
         data = fetch(u)
@@ -54,8 +55,12 @@ def main():
         sys.exit("None of the EIA-860M links returned a spreadsheet")
     name = url.rsplit("/", 1)[-1]
     head = pd.read_excel(io.BytesIO(raw), sheet_name="Operating", header=None, nrows=1).iloc[0, 0]
-    g = pd.read_excel(io.BytesIO(raw), sheet_name="Operating", header=2)
-    g = g[g["Balancing Authority Code"] == "MISO"].copy()
+    every = pd.read_excel(io.BytesIO(raw), sheet_name="Operating", header=2)
+    for grid, ba in GRIDS.items():
+        write(grid, every[every["Balancing Authority Code"] == ba].copy(), url, name, head)
+
+
+def write(grid, g, url, name, head):
     g["fuel"] = [group(e, p) for e, p in zip(g["Energy Source Code"], g["Prime Mover Code"])]
     g["mw"] = pd.to_numeric(g["Nameplate Capacity (MW)"], errors="coerce").fillna(0)
     p = (g.groupby(["Plant ID", "fuel"])
@@ -69,9 +74,9 @@ def main():
     out = {"as_of": m.group(1) if m else name, "source": url,
            "updated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
            "plant_count": int(p["Plant ID"].nunique()), "fuels": FUELS, "gw": gw, "plants": plants}
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(out, separators=(",", ":")))
-    print(f"Wrote {OUT}: {out['plant_count']} plants, {len(plants)} dots, as of {out['as_of']}")
+    OUT[grid].parent.mkdir(parents=True, exist_ok=True)
+    OUT[grid].write_text(json.dumps(out, separators=(",", ":")))
+    print(f"Wrote {OUT[grid]}: {out['plant_count']} plants, {len(plants)} dots, as of {out['as_of']}")
 
 
 if __name__ == "__main__":
