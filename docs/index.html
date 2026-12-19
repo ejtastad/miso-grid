@@ -918,7 +918,7 @@ function mecPoint(ts, lmp, mlc, mcc) {
   return mt && isFinite(v) ? {t: new Date(estMs(+mt[1], +mt[2] - 1, +mt[3], +mt[4], +mt[5])), v: Math.round(v * 100) / 100} : null;
 }
 async function mecRolling() {
-  const r = await fetch(API + 'MarketPricing/GetRealTimeFiveMinExPost/Rolling', {cache: 'no-store', priority: 'low'});
+  const r = await fetch(API + 'MarketPricing/GetRealTimeFiveMinExPost/Rolling', {cache: 'no-store'});
   if (!r.ok || !r.body) throw new Error('Rolling ' + r.status);
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
   const re = new RegExp(`\\["([^"]+)","${MEC_NODE.replace('.', '\\.')}","([^"]*)","([^"]*)","([^"]*)"\\]`, 'g');

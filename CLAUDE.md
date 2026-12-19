@@ -13,8 +13,8 @@ Energy-transition charts and a live MISO grid page.
 - Performance (measured 2026-12-18 with headless Chrome, phone profile = 4x CPU, 9 Mbps):
   - Today's price line needs MISO's whole-day ex-post file (~9 MB gzipped, ~40 MB of JSON by evening).
     No smaller source exists: the API's only other ex-post feeds are Current (latest interval) and
-    Previous (all of yesterday). So it is fetched only when the today line is shown (needsMec), at low
-    priority, and the parsed points are kept in localStorage (miso-grid:mec-today) so a reload within
+    Previous (all of yesterday). So it is fetched only when the today line is shown (needsMec), after the
+    fuel-mix chart is up (NOT with fetch priority 'low': Chrome then ran it 2-15x slower), and the parsed points are kept in localStorage (miso-grid:mec-today) so a reload within
     ~12 minutes needs only Current, and a later visit shows the line while it refreshes.
   - A small script in <head> starts the five live MISO requests (window.__misoEarly, used once by get())
     while d3 downloads, and the first load draws each part as its data arrives (MISO's feeds vary from
