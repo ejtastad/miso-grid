@@ -85,6 +85,16 @@ Energy-transition charts and a live MISO grid page.
   (PRICE_KEPT_DAYS stops retries); NYISO's own July 2026 zip lacks 19 days, so those have no price. The page shows these via GRIDS[id].histPrices. ERCOT (archive
   needs an account), PJM (key) and SPP have no history prices.
   Workflow .github/workflows/update-grid-history.yml, daily 16:37 UTC, concurrency group data-commit.
+- "All grids" (grid id `all`, top of the picker, #grid=all): the Lower 48. Live = EIA respondent US48 in the Worker's
+  EIA group (eiaSource('US48'); it also returns `regions` = each of EIA's 13 regions' mix in the latest hour all
+  have reported, EIA_REGIONS maps them to this site's grid ids). History = build_all() in update_grid_history.py:
+  every balancing authority in the 13 regions summed per hour (Eastern standard days); a utility's missing hour is
+  filled from the same hour on the nearest day it reported (up to FILL_DAYS = 7), longer gaps are left out (the
+  raw per-region median-count rule dropped 80 days); the series stops at the last hour every region has. Files:
+  docs/data/all_history.json (+ `regions` averages for week / 30 days / 365 days) and docs/data/hourly/all/
+  YYYY-MM.json (+ `regions` = each region's daily average). The page's "Each region's generation" card
+  (drawRegions) shows the period the main chart shows, GW or shares; clicking a region opens it (touch: its name).
+  No plant map and no prices for `all`. `--only all` rebuilds just this.
 - Fuel lists: other grids' history uses ALL_FUELS (9 fuels); live rows are filled to all 9 and GEN = fuels
   used today or in the history (setGen).
 - Why a proxy: NYISO and ISO-NE send no CORS headers. Sources (all public, no keys):

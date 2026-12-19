@@ -62,6 +62,7 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
 <header>
   <label class="gridpick" id="gridpick" hidden>Grid
     <select id="grid">
+      <option value="all">All grids: the Lower 48 states</option>
       <optgroup label="Live, every 5 minutes">
       <option value="miso">MISO: Midwest and South</option>
       <option value="nyiso">NYISO: New York</option>
@@ -195,6 +196,20 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
   <p class="sub" id="mix-note"></p>
 </section>
 
+<section class="card" id="regions" hidden>
+  <div class="cardhead">
+    <div>
+      <h2>Each region's generation</h2>
+      <p class="sub" id="reg-sub"></p>
+    </div>
+    <div class="seg" role="group" aria-label="Bar length">
+      <button type="button" data-r="gw" aria-pressed="true">Gigawatts</button><button type="button" data-r="pct" aria-pressed="false">Shares</button>
+    </div>
+  </div>
+  <div class="chart" id="c-reg" style="min-height:420px"></div>
+  <p class="sub" id="reg-note">EIA's regions are a little larger than the grid operators' own areas (the MISO region, for example, includes a few neighboring utilities), so their numbers can differ from each grid's own page. Click a region, or tap its name, to open it.</p>
+</section>
+
 <div class="two">
   <section class="card" id="ws">
     <h2>Wind and solar: forecast vs actual</h2>
@@ -288,7 +303,9 @@ for (const [id, o] of Object.entries({
   sw: {name: 'Southwest', poss: 'the Southwest\'s', tz: 'America/Phoenix', tzName: 'Arizona', region: 'Arizona, New Mexico and the far west of Texas'},
 })) GRIDS[id] = {hubWord: 'zone', eia: true, from: 'EIA', source: EIA_SOURCE, ...o};
 for (const [id, h] of Object.entries({ercot: 6, spp: 6, ten: 6, caiso: 8, nw: 8, sw: 7})) GRIDS[id].std = h;
-for (const id of ['se', 'car', 'fla', 'ten', 'nw', 'sw']) GRIDS[id].nomarket = true;
+GRIDS.all = {...GRIDS.fla, name: 'Lower 48', poss: 'the Lower 48\'s', title: 'All U.S. grids', region: 'the 48 contiguous states: all 13 of EIA\'s regions together',
+  note: 'Most of the country\'s grids have wholesale markets, but there\'s no single national price.'};
+for (const id of ['se', 'car', 'fla', 'ten', 'nw', 'sw', 'all']) GRIDS[id].nomarket = true;
 // grids whose history has prices (scripts/update_grid_history.py)
 GRIDS.nyiso.histPrices = 'History prices are hourly real-time marginal energy cost from NYISO\'s price archive (the median of its 11 zones).';
 GRIDS.isone.histPrices = 'History prices are hourly real-time marginal energy cost from ISO-NE\'s final price reports (the hub\'s energy component).';
@@ -568,6 +585,7 @@ function message(el, text, isErr) {
 }
 
 function drawMix() {
+  drawRegions();
   if ((loadedOnce || state.mix) && needsMec() && !state.mecToday && !state.mecErr && !mecBusy) loadMec();
   $('daybar').hidden = period !== 'day';
   // the price line's legend entry, only where the view has prices (other grids' history has none yet)
@@ -604,6 +622,7 @@ function drawMix() {
 
 // other grids' history: EIA-930 (no prices yet)
 const PRICE_NOTE = () => (G().histPrices ? ` ${MEC_DEF_()} ${G().histPrices}`
+  : GRID === 'all' ? ' There\'s no single national price, so this view has no price line.'
   : G().nomarket ? ' This region has no wholesale market, so there are no prices.' : ' The history has no prices yet.');
 function histNote(what) {
   return `${what} averages from EIA's hourly grid data (EIA-930), as ${G().eia ? (G().poss || G().name + '\'s') + ' utilities report' : G().name + ' reports'} it; days run midnight to midnight ${G().tzName} standard time and end a day or two ago.${PRICE_NOTE()}`;
@@ -1182,6 +1201,79 @@ function drawLines(el, rows, series, label, what) {
     .on('pointerleave', () => tip.style('display', 'none'));
 }
 
+// "All grids": each EIA region's mix for the period the main chart shows ({grid: [GW per ALL_FUELS]})
+let regMode = 'gw', regTok = 0;
+async function regionRows() {
+  const avg = (recs) => recs.length ? ALL_FUELS.map((_, i) => d3.mean(recs, (r) => r[i])) : null;
+  const daysAvg = (m, ds) => {
+    const rs = ds.map((d) => m && m.regions && m.regions[d]).filter(Boolean);
+    return rs.length ? {rows: Object.fromEntries(Object.keys(rs[0]).map((g) => [g, avg(rs.map((r) => r[g]))])), n: rs.length} : null;
+  };
+  const live = () => state.regions && {rows: state.regions.rows, what: `in the latest hour every region has reported (${hourSpan(state.regions.t)} ${G().tzName})`};
+  if (period === 'today' || (period === 'day' && dayA === todayEst())) return live();
+  const h = state.hist;
+  if (period === 'week' || period === 'year' || (period === 'month' && !monthA)) {
+    const k = period === 'week' ? 'week' : period === 'year' ? 'year' : 'month';
+    return h && h.regions && {rows: h.regions[k], what: `average over the ${{week: 'past 7 days', month: 'past 30 days', year: 'past 12 months'}[k]}`};
+  }
+  if (period === 'day') {
+    const r = daysAvg(await getMonth(dayA.slice(0, 7)), [dayA]);
+    return r && {rows: r.rows, what: `average for ${longDate(dayA)}`};
+  }
+  const r = daysAvg(await getMonth(monthA), monthDates(monthA));
+  return r && {rows: r.rows, what: `average for ${monthName(monthA)}${monthPartial(monthA) ? ' so far' : ''}`};
+}
+async function drawRegions() {
+  if (GRID !== 'all') return;
+  const tok = ++regTok, el = $('c-reg');
+  const r = await regionRows();
+  if (tok !== regTok || GRID !== 'all') return;
+  if (!r || !r.rows) { $('reg-sub').textContent = ''; return message(el, loadedOnce ? 'No regional breakdown for this period.' : 'Loading…'); }
+  const pctMode = regMode === 'pct', fuels = ALL_FUELS.filter((k, i) => Object.values(r.rows).some((v) => v[i] > 0.005));
+  const ix = (k) => ALL_FUELS.indexOf(k), clean = ['Nuclear', 'Hydro', 'Wind', 'Solar'];
+  const rows = Object.entries(r.rows).map(([g, v]) => {
+    const tot = d3.sum(fuels, (k) => v[ix(k)]);
+    return {g, v, tot, ws: (v[ix('Wind')] + v[ix('Solar')]) / tot, cf: d3.sum(clean, (k) => v[ix(k)]) / tot};
+  }).sort((a, b) => (pctMode ? b.ws - a.ws : b.tot - a.tot));
+  $('reg-sub').textContent = `${pctMode ? 'Share of each region\'s generation by source, sorted by wind + solar share' : 'Gigawatts by source, largest region first'}; ${r.what}. Point at a bar for exact values.`;
+  const narrow = (el.clientWidth || 600) < 520;
+  const bh = 28, m = {t: 4, r: narrow ? 18 : 180, b: 22, l: 104}, H = m.t + m.b + rows.length * bh;
+  const {W, svg, tip} = frame(el, H);
+  svg.attr('aria-label', `Bar chart of each region's generation by source, ${r.what}`);
+  const x = d3.scaleLinear().domain([0, pctMode ? 1 : d3.max(rows, (d) => d.tot)]).nice().range([m.l, W - m.r]);
+  const xa = svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l - m.r) / 80))).tickFormat(pctMode ? d3.format('.0%') : (v) => `${v} GW`));
+  xa.select('.domain').remove(); xa.selectAll('line').attr('stroke', 'var(--grid)');
+  const g = svg.append('g').selectAll('g').data(rows).join('g').attr('transform', (d, i) => `translate(0,${m.t + i * bh})`)
+    .style('cursor', 'pointer').on('click', (e, d) => { if (lastPointer === 'mouse' || e.target.tagName === 'text') setGrid(d.g); });
+  g.append('rect').attr('x', 0).attr('width', W).attr('height', bh).attr('fill', 'transparent');
+  g.each(function (d) {
+    let acc = 0;
+    for (const k of fuels) {
+      const v = d.v[ix(k)] / (pctMode ? d.tot : 1);
+      d3.select(this).append('rect').attr('x', x(acc)).attr('y', 4).attr('height', bh - 8).attr('width', Math.max(0, x(acc + v) - x(acc))).attr('fill', COL[k]);
+      acc += v;
+    }
+  });
+  g.append('text').attr('x', m.l - 8).attr('y', bh / 2).attr('dy', '.35em').attr('text-anchor', 'end').style('fill', 'var(--ink)').text((d) => GRIDS[d.g].name);
+  if (!narrow) g.append('text').attr('x', (d) => (pctMode ? x(1) : x(d.tot)) + 8).attr('y', bh / 2).attr('dy', '.35em').style('fill', 'var(--mute)').style('font-size', '13px')
+    .text((d) => `${d.tot.toFixed(1)} GW · ${(d.ws * 100).toFixed(0)}% wind + solar`);
+  g.on('pointermove', (e, d) => {
+    lastPointer = e.pointerType || 'mouse';
+    tip.style('display', null);
+    const node = tip.node(); node.replaceChildren();
+    node.append(el$('b', '', `${GRIDS[d.g].name}: ${d.tot.toFixed(1)} GW`));
+    for (const k of [...fuels].reverse()) if (d.v[ix(k)] >= 0.005) node.append(el$('div', '', `${fuelName(k)} ${d.v[ix(k)].toFixed(1)} GW (${(d.v[ix(k)] / d.tot * 100).toFixed(1)}%)`));
+    node.append(el$('div', '', `Wind + solar ${(d.ws * 100).toFixed(1)}%, carbon-free ${(d.cf * 100).toFixed(1)}%`));
+    const [px, py] = d3.pointer(e, el);
+    placeTip(tip, px, W, Math.max(0, py - 20));
+  }).on('pointerleave', () => tip.style('display', 'none'));
+}
+for (const b of document.querySelectorAll('#regions .seg button')) b.addEventListener('click', () => {
+  regMode = b.dataset.r;
+  for (const o of document.querySelectorAll('#regions .seg button')) o.setAttribute('aria-pressed', String(o === b));
+  drawRegions();
+});
+
 function drawHubs() {
   const el = $('c-hubs'), rows = state.hubs;
   if ($('hubs').hidden) return el.replaceChildren();   // EIA regions have no prices
@@ -1286,6 +1378,7 @@ async function loadProxy() {
     state.snap = d.snap;
     state.mecToday = d.mec.map(([t, v]) => ({t: new Date(t), v}));
     state.mecErr = !d.mec.length;
+    state.regions = d.regions ? {t: new Date(d.regions.t), rows: d.regions.rows} : null;
     lastOk = d.hourly && d.snap.latest ? new Date(d.snap.latest + 3600000) : new Date(d.at);   // EIA: end of the latest hour
   }
   buildLegend();
@@ -1375,6 +1468,7 @@ const mapHeight = (W) => Math.round(Math.min(W * 1.05, 760));
 async function loadMap() {
   mapWanted = true;
   const g = GRID;
+  if (g === 'all') { $('plants').hidden = true; return; }   // no national plant file (13 maps would be ~1 MB)
   try {
     const pr = await fetch(`data/${g}_plants.json`);
     if (g !== GRID) return;
@@ -1429,8 +1523,9 @@ function drawMap() {
 // texts that name the grid; everything else is redrawn from the new data
 function applyGrid() {
   const g = G(), miso = GRID === 'miso';
-  document.title = `${g.name} grid right now`;
-  $('h1').textContent = `${g.name} grid right now`;
+  document.title = `${g.title || g.name + ' grid'} right now`;
+  $('h1').textContent = `${g.title || g.name + ' grid'} right now`;
+  $('regions').hidden = GRID !== 'all';
   $('grid').value = GRID;
   $('gridpick').hidden = !PROXY;
   $('hubs-title').textContent = `Wholesale price at each ${g.hubWord}`;
@@ -1454,7 +1549,7 @@ function setGrid(g) {
   GRID = g;
   STD = G().std || 5;
   setTZ(G().tz);
-  for (const k of ['mix', 'ws', 'load', 'hubs', 'snap', 'mecToday', 'mecErr', 'hist', 'histErr']) delete state[k];
+  for (const k of ['mix', 'ws', 'load', 'hubs', 'snap', 'mecToday', 'mecErr', 'hist', 'histErr', 'regions']) delete state[k];
   usedLive = new Set(); usedHist = new Set(); histAt = 0;
   if (g === 'miso') restoreMec();
   if (dayA) dayA = clampDay(dayA); if (dayB) dayB = clampDay(dayB);

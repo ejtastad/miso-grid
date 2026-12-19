@@ -6,7 +6,7 @@ plus MISO's price line for today (so the page doesn't need MISO's 9 MB whole-day
 
 - Every 5 minutes three cron runs fetch the operators' public data, cut it down to what the page draws
   (about 12 KB per grid) and store it in Workers KV. Page requests only read KV.
-- `GET /live/<grid>` (grid = nyiso, isone, ercot, caiso, miso, and from EIA: pjm, spp, se, car, fla, ten, nw, sw) returns that grid; `GET /status` shows when each
+- `GET /live/<grid>` (grid = nyiso, isone, ercot, caiso, miso, and from EIA: pjm, spp, se, car, fla, ten, nw, sw, and all = the Lower 48 total plus each region's latest hour) returns that grid; `GET /status` shows when each
   grid last refreshed and the last error. Read-only, no visitor data. The EIA grids use the user's free EIA
   API key, stored only as the Worker secret EIA_KEY (`npx wrangler secret put EIA_KEY`), never in the repo.
 - Fits the free plan: 10 ms CPU per run (grids split over three 5-minute schedules plus a 15-minute one for EIA), 960 of 1,000 KV writes a day.

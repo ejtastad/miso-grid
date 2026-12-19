@@ -13,8 +13,11 @@ Prices (hourly marginal energy cost, mec_status 2 = final) come from the operato
 NYISO, ISO-NE and CAISO; the other grids have none (mec = null, mec_status = 0). ERCOT's archive needs an
 account and PJM's an API key.
 
+Also writes "all" (the Lower 48: the sum of EIA's 13 regions) with each region's daily average.
+
 Usage: python scripts/update_grid_history.py          # the current six-month file (+ the previous one early in a half)
        python scripts/update_grid_history.py --all    # every file since 2023 (first run / rebuild)
+       add --only all (or --only nyiso,all) to write just those grids
 """
 import csv
 import io
@@ -44,6 +47,13 @@ GRIDS = {
     "se": ("region", "SE", 5), "car": ("region", "CAR", 5), "fla": ("region", "FLA", 5),
     "ten": ("region", "TEN", 6), "nw": ("region", "NW", 8), "sw": ("region", "SW", 7),
 }
+# "All grids": the Lower 48, the sum of EIA's 13 regions (named here by this site's grids; each region is a
+# little larger than its ISO), counted only in hours when every region reported fully. Days in Eastern standard time.
+REGIONS = {"miso": "MIDW", "pjm": "MIDA", "spp": "CENT", "ercot": "TEX", "caiso": "CAL", "nyiso": "NY", "isone": "NE",
+           "se": "SE", "car": "CAR", "fla": "FLA", "ten": "TEN", "nw": "NW", "sw": "SW"}
+ALL_STD = 5
+REGION_CODES = set(REGIONS.values())
+FILL_DAYS = 7   # a utility's missing hour is filled from the same hour on the nearest day it reported, at most this far
 FUELS = ["Nuclear", "Coal", "Oil", "Gas", "Hydro", "Other", "Battery", "Wind", "Solar"]   # the page's order
 # column-name fragments of the "(Adjusted)" net generation columns -> the page's fuel
 SRC = [("from Coal", "Coal"), ("from Natural Gas", "Gas"), ("from Nuclear", "Nuclear"),
@@ -216,9 +226,10 @@ def read_file(text, acc):
     want = {}
     for g, (kind, code, _) in GRIDS.items():
         want.setdefault((kind, code), []).append(g)
+    bas = acc.get("_ba")
     for row in r:
         gs = want.get(("ba", row[ba_i]), []) + want.get(("region", row[reg_i]), [])
-        if not gs:
+        if not gs and (bas is None or row[reg_i] not in REGION_CODES):
             continue
         t = datetime.strptime(row[utc_i], "%m/%d/%Y %I:%M:%S %p").replace(tzinfo=timezone.utc)
         vals = defaultdict(float)
@@ -230,6 +241,8 @@ def read_file(text, acc):
                 seen = True
         if not seen:
             continue
+        if bas is not None and row[reg_i] in REGION_CODES:
+            bas[(row[reg_i], row[ba_i])][t] = dict(vals)
         for g in gs:
             h = acc[g][t]
             for f, v in vals.items():
@@ -304,13 +317,17 @@ def fill_prices(g, std, all_files):
 def main():
     all_files = "--all" in sys.argv
     today = datetime.now(timezone.utc).date()
+    only = sys.argv[sys.argv.index("--only") + 1].split(",") if "--only" in sys.argv else None
     acc = {g: defaultdict(lambda: defaultdict(float)) for g in GRIDS}
+    acc["_ba"] = defaultdict(dict)   # (region, balancing authority) -> utc hour -> {fuel: MW}
     for name in halves(all_files, today):
         print("reading", name, flush=True)
         read_file(fetch(name), acc)
     cutoff = None if all_files else today - timedelta(days=REWRITE_DAYS)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
     for g, (_, code, std) in GRIDS.items():
+        if only and g not in only:
+            continue
         days = days_of(counts_ok(acc[g]), std)
         days = {d: h for d, h in days.items() if d >= HISTORY_START and (cutoff is None or d >= cutoff)}
         # merge into the hourly month files (older days stay as they are)
@@ -351,6 +368,84 @@ def main():
         if old != hist:
             save(p, {"updated": stamp, **hist})
         print(f"{g}: {len(ds)} days, {ds[0] if ds else '-'} to {ds[-1] if ds else '-'}")
+
+    if not only or "all" in only:
+        build_all(acc, cutoff, stamp)
+
+
+def build_all(acc, cutoff, stamp):
+    """The Lower 48: every region's utilities summed, hour by hour; plus each region's daily average.
+    Utilities sometimes skip hours or days; each skipped hour takes the utility's value at the same hour on the
+    nearest day it reported (up to FILL_DAYS away), so one utility's gap doesn't drop the whole country's day;
+    longer gaps are left out."""
+    bas = acc["_ba"]
+    hours = set().union(*(set(h) for h in bas.values()))
+    first = {k: min(h) for k, h in bas.items()}
+    last = {k: max(h) for k, h in bas.items()}
+    reg = {g: defaultdict(lambda: defaultdict(float)) for g in REGIONS}
+    by_code = {c: g for g, c in REGIONS.items()}
+    # stop at the last hour every region has reported (utilities report hours late)
+    reg_last = defaultdict(lambda: None)
+    for (code, ba), t in last.items():
+        reg_last[code] = t if reg_last[code] is None else max(reg_last[code], t)
+    end = min(reg_last.values())
+    hours = {t for t in hours if t <= end}
+    for (code, ba), h in bas.items():
+        for t in hours:
+            if t < first[(code, ba)] or t > last[(code, ba)]:
+                continue                               # before it began or after it stopped reporting
+            v = h.get(t)
+            if v is None:
+                for k in range(1, FILL_DAYS + 1):
+                    v = h.get(t - timedelta(days=k)) or h.get(t + timedelta(days=k))
+                    if v:
+                        break
+            if v is None:
+                continue                               # a longer gap: left out (EIA's own Lower 48 total does the same)
+            dst = reg[by_code[code]][t]
+            for f, x in v.items():
+                dst[f] += x
+    common = hours
+    total = {t: {f: sum(reg[g][t][f] for g in REGIONS) for f in FUELS} for t in common}
+    days = {d: h for d, h in days_of(total, ALL_STD).items() if d >= HISTORY_START and (cutoff is None or d >= cutoff)}
+    per = {g: days_of({t: reg[g][t] for t in common}, ALL_STD) for g in REGIONS}
+    months = defaultdict(dict)
+    for d, h in days.items():
+        months[d.strftime("%Y-%m")][d.isoformat()] = h
+    for mo, new in months.items():
+        p = DATA / "hourly" / "all" / f"{mo}.json"
+        old = json.loads(p.read_text()) if p.exists() else {"days": {}, "regions": {}}
+        for d, h in new.items():
+            old["days"][d] = {"ms": 0, "h": [row + [None] for row in h]}
+            dd = date.fromisoformat(d)
+            old["regions"][d] = {g: [round(sum(r[i] for r in per[g][dd]) / 24, 2) for i in range(len(FUELS))] for g in REGIONS}
+        save(p, {"month": mo, "fuels": FUELS, "columns": FUELS + ["mec"],
+                 "time": f"24 rows per day, hour ending 1-24, Eastern standard time (UTC-{ALL_STD}); no prices",
+                 "days": dict(sorted(old["days"].items())), "region_columns": FUELS,
+                 "regions": dict(sorted(old["regions"].items()))})
+    every, regions = {}, {}
+    for p in sorted((DATA / "hourly" / "all").glob("*.json")):
+        m = json.loads(p.read_text())
+        every.update(m["days"]); regions.update(m["regions"])
+    ds = sorted(every)
+    daily = [[d] + [round(sum(r[i] for r in every[d]["h"]) / 24, 2) for i in range(len(FUELS))] + [None, 0] for d in ds]
+    hourly = [[d, i + 1] + r for d in ds[-HOURLY_DAYS:] for i, r in enumerate(every[d]["h"])]
+    # each region's average over the windows the page's Week / Month / Year views show
+    def window(n):
+        last = ds[-n:]
+        return {g: [round(sum(regions[d][g][i] for d in last) / len(last), 2) for i in range(len(FUELS))] for g in REGIONS}
+    hist = {"source": "EIA-930 hourly grid data, six-month BALANCE files; the sum of EIA's 13 Lower 48 regions, net generation by fuel, adjusted",
+            "time": f"days and hour ending in Eastern standard time (UTC-{ALL_STD})",
+            "fuels": FUELS, "daily_columns": ["date"] + FUELS + ["mec", "mec_status"],
+            "hourly_columns": ["date", "hour_ending"] + FUELS + ["mec"],
+            "daily": daily, "hourly": hourly, "hourly_files": "data/hourly/all/YYYY-MM.json has every day's hours and each region's daily average",
+            "regions": {"week": window(7), "month": window(30), "year": window(365)}}
+    p = DATA / "all_history.json"
+    old = json.loads(p.read_text()) if p.exists() else {}
+    old.pop("updated", None)
+    if old != hist:
+        save(p, {"updated": stamp, **hist})
+    print(f"all: {len(ds)} days, {ds[0] if ds else '-'} to {ds[-1] if ds else '-'}")
 
 
 if __name__ == "__main__":

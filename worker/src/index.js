@@ -21,7 +21,10 @@ const UA = {'User-Agent': 'Mozilla/5.0 (compatible; miso-grid page proxy; github
 // sppPortal is written but not scheduled: portal.spp.org doesn't answer Cloudflare Workers (every request timed out
 // on 2026-12-19, while the same requests work from elsewhere); SPP comes from EIA instead, like the regions
 // without a market operator. EIA's data is hourly, so that group runs every 15 minutes (96 writes a day).
-const EIA_GRIDS = {spp: 'CENT', pjm: 'MIDA', se: 'SE', car: 'CAR', fla: 'FLA', ten: 'TEN', nw: 'NW', sw: 'SW'};
+const EIA_GRIDS = {spp: 'CENT', pjm: 'MIDA', se: 'SE', car: 'CAR', fla: 'FLA', ten: 'TEN', nw: 'NW', sw: 'SW', all: 'US48'};
+// EIA's 13 regions, named by this site's grids (each region is a little larger than its ISO), for the "All grids" breakdown
+const EIA_REGIONS = {miso: 'MIDW', pjm: 'MIDA', spp: 'CENT', ercot: 'TEX', caiso: 'CAL', nyiso: 'NY', isone: 'NE',
+  se: 'SE', car: 'CAR', fla: 'FLA', ten: 'TEN', nw: 'NW', sw: 'SW'};
 const GROUPS = {'2-59/5 * * * *': ['nyiso'], '3-59/5 * * * *': ['isone', 'miso'], '4-59/5 * * * *': ['caiso', 'ercot'],
   '1-59/15 * * * *': Object.keys(EIA_GRIDS)};
 const keyOf = (grid) => 'live:' + Object.values(GROUPS).findIndex((gs) => gs.includes(grid));
@@ -398,8 +401,9 @@ const EIA_FUELS = ['Nuclear', 'Coal', 'Oil', 'Gas', 'Hydro', 'Other', 'Battery',
 const EIA_UA = {'User-Agent': 'grid-proxy/1.0 (+https://github.com/ejtastad/miso-grid)'};   // EIA refuses browser-like strings
 async function eiaGet(env, route, region, types, startMs) {
   if (!env || !env.EIA_KEY) throw new Error('EIA_KEY secret is not set');
-  const q = new URLSearchParams({api_key: env.EIA_KEY, frequency: 'hourly', 'data[0]': 'value', 'facets[respondent][]': region,
+  const q = new URLSearchParams({api_key: env.EIA_KEY, frequency: 'hourly', 'data[0]': 'value', 
     start: new Date(startMs).toISOString().slice(0, 13), 'sort[0][column]': 'period', 'sort[0][direction]': 'asc', length: '5000'});
+  for (const r of [].concat(region)) q.append('facets[respondent][]', r);
   for (const t of types) q.append(route === 'region-data' ? 'facets[type][]' : 'facets[fueltype][]', t);
   let r;
   try { r = await fetch(`https://api.eia.gov/v2/electricity/rto/${route}/data/?${q}`, {headers: EIA_UA}); }
@@ -409,6 +413,29 @@ async function eiaGet(env, route, region, types, startMs) {
 }
 const eiaT = (p) => Date.parse(p + ':00:00Z') - 3600000;
 function eiaSource(region) {
+  const one = eiaOne(region);
+  if (region !== 'US48') return one;
+  // Lower 48: also each region's mix in the latest hour every region has reported
+  return async (now, prev, env) => {
+    const d = await one(now, prev, env);
+    const fuel = await eiaGet(env, 'fuel-type-data', Object.values(EIA_REGIONS), [], (d.snap.latest || now) - 6 * 3600000);
+    const by = new Map();   // t -> region -> fuel sums
+    for (const r of fuel) {
+      const k = EIA_FUEL[r.fueltype], t = eiaT(r.period);
+      if (!k || isNaN(t) || r.value === null) continue;
+      if (!by.has(t)) by.set(t, {});
+      const m = by.get(t); m[r.respondent] ||= Object.fromEntries(EIA_FUELS.map((f) => [f, 0]));
+      m[r.respondent][k] += Math.max(0, +r.value || 0);
+    }
+    const n = Object.keys(EIA_REGIONS).length;
+    const t = [...by.keys()].filter((t) => Object.keys(by.get(t)).length === n).sort((a, b) => a - b).at(-1);
+    if (t !== undefined) {
+      d.regions = {t, rows: Object.fromEntries(Object.entries(EIA_REGIONS).map(([g, code]) => [g, EIA_FUELS.map((f) => r1(by.get(t)[code][f] / 1000))]))};
+    }
+    return d;
+  };
+}
+function eiaOne(region) {
   return async (now, prev, env) => {
     const start = now - 36 * 3600000;
     const [fuel, reg] = await Promise.all([eiaGet(env, 'fuel-type-data', region, [], start),
