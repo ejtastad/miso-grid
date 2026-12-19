@@ -5,9 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MISO grid right now</title>
 <meta name="description" content="Live view of the Midcontinent ISO (MISO) power grid: generation by fuel, wind and solar vs forecast, demand and wholesale prices, updated every 5 minutes from MISO's public data.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Fira+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://public-api.misoenergy.org" crossorigin>
+<link rel="preload" href="fonts/fira-sans-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/fira-sans-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%233a9fd8'/%3E%3Cpath d='M18 4 8 18h7l-2 10 11-15h-7z' fill='%23fff'/%3E%3C/svg%3E">
 <style>
+@font-face{font-family:'Fira Sans';font-style:normal;font-weight:400;font-display:swap;src:url(fonts/fira-sans-400.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Fira Sans';font-style:normal;font-weight:500;font-display:swap;src:url(fonts/fira-sans-500.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Fira Sans';font-style:normal;font-weight:700;font-display:swap;src:url(fonts/fira-sans-700.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 :root{color-scheme:light dark;--bg:#f5f2ea;--panel:#fffdf8;--ink:#1d1d1b;--mute:#6f6a60;--line:#e2ddd1;--grid:#ebe6da;
 --nuc:#c2185b;--coal:#333333;--gas:#f28e2b;--oth:#93735f;--bat:#59a14f;--wind:#3a9fd8;--sol:#f2b705;--imp:#b9b4aa;--red:#a8322d}
 @media (prefers-color-scheme:dark){:root{--bg:#15140f;--panel:#1f1d17;--ink:#f1ede4;--mute:#a49e91;--line:#38342b;--grid:#2c2922;--coal:#c9c3b6;--imp:#5d584e}}
@@ -21,7 +26,7 @@ main{max-width:1180px;margin:0 auto;padding:28px 18px 40px;display:grid;gap:18px
 <main>
 <style>
 header h1{font-size:clamp(32px,5vw,50px);line-height:1.05;margin:0;font-weight:700;letter-spacing:-.01em}
-header .lede{font-size:clamp(18px,2.3vw,22px);margin:10px 0 0;max-width:46ch}
+header .lede{font-size:clamp(18px,2.3vw,22px);margin:10px 0 0;max-width:46ch;min-height:3em}
 header .lede b{color:var(--wind)}
 header .meta{margin:8px 0 0;color:var(--mute);font-size:14px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bat);margin-right:6px;vertical-align:1px}
@@ -194,7 +199,7 @@ footer a{color:inherit}
 </footer>
 </main>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js" integrity="sha512-vc58qvvBdrDR4etbxMdlTt4GBQk1qjvyORR2nrsPsFPyrs+/u5c3+1Ct6upOgdZoIl7eq6k3a1UPDSNAQi/32A==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="vendor/d3-7.9.0.min.js" integrity="sha512-vc58qvvBdrDR4etbxMdlTt4GBQk1qjvyORR2nrsPsFPyrs+/u5c3+1Ct6upOgdZoIl7eq6k3a1UPDSNAQi/32A=="></script>
 <script>
 {
 const API = 'https://public-api.misoenergy.org/api/';
@@ -225,7 +230,7 @@ async function get(path) {
 }
 
 const state = {};
-let lastOk = null;
+let lastOk = null, loadedOnce = false;
 
 function frame(el, h) {
   el.replaceChildren();
@@ -234,7 +239,13 @@ function frame(el, h) {
   const tip = d3.select(el).append('div').attr('class', 'tip').style('display', 'none');
   return {W, svg, tip};
 }
-function fail(el, what) { el.replaceChildren(); const p = document.createElement('p'); p.className = 'err'; p.textContent = `Couldn't load ${what} from MISO. It will retry in 5 minutes.`; el.append(p); }
+function fail(el, what) {
+  el.replaceChildren();
+  const p = document.createElement('p');
+  p.className = loadedOnce ? 'err' : 'sub';
+  p.textContent = loadedOnce ? `Couldn't load ${what} from MISO. It will retry in 5 minutes.` : 'Loading…';
+  el.append(p);
+}
 function axes(svg, x, y, W, H, m, tickFmt, yTicks, tickVals, yFmt) {
   const ax = d3.axisBottom(x).tickFormat(tickFmt).tickSizeOuter(0);
   if (tickVals) ax.tickValues(tickVals); else ax.ticks(Math.max(2, Math.floor((W - m.l) / 85)));
@@ -452,6 +463,7 @@ function message(el, text, isErr) {
 }
 
 function drawMix() {
+  if (loadedOnce && needsMec() && !state.mecToday && !state.mecErr && !mecBusy) loadMec();
   $('daybar').hidden = period !== 'day';
   $('monthbar').hidden = period !== 'month';
   if (period === 'day') return drawDay();
@@ -895,7 +907,7 @@ function mecPoint(ts, lmp, mlc, mcc) {
   return mt && isFinite(v) ? {t: new Date(estMs(+mt[1], +mt[2] - 1, +mt[3], +mt[4], +mt[5])), v: Math.round(v * 100) / 100} : null;
 }
 async function mecRolling() {
-  const r = await fetch(API + 'MarketPricing/GetRealTimeFiveMinExPost/Rolling', {cache: 'no-store'});
+  const r = await fetch(API + 'MarketPricing/GetRealTimeFiveMinExPost/Rolling', {cache: 'no-store', priority: 'low'});
   if (!r.ok || !r.body) throw new Error('Rolling ' + r.status);
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
   const re = new RegExp(`\\["([^"]+)","${MEC_NODE.replace('.', '\\.')}","([^"]*)","([^"]*)","([^"]*)"\\]`, 'g');
@@ -928,6 +940,20 @@ async function mecCurrent() {
   const h = d.headers, row = d.data.find((r) => r[h.indexOf('CPNODE')] === MEC_NODE);
   return row ? mecPoint(row[h.indexOf('INTERVAL')], row[h.indexOf('LMP')], row[h.indexOf('MLC')], row[h.indexOf('MCC')]) : null;
 }
+// the price line is drawn only on the Today chart and on the Day view of today
+const needsMec = () => period === 'today' || (period === 'day' && [dayA, cmpOn && dayB].includes(todayEst()));
+// the day's points (a few KB) are kept in this browser, so a reload within ~10 minutes needs only the small
+// "Current" feed instead of the whole day again, and a later visit shows the line at once while it refreshes
+const MEC_KEY = 'miso-grid:mec-today';
+function saveMec() {
+  const pts = state.mecToday;
+  if (!pts || !pts.length) return;
+  try { localStorage.setItem(MEC_KEY, JSON.stringify(pts.map((q) => [+q.t, q.v]))); } catch {}
+}
+try {
+  const pts = JSON.parse(localStorage.getItem(MEC_KEY) || '[]').map(([t, v]) => ({t: new Date(t), v}));
+  if (pts.length && marketDate(pts.at(-1).t) === todayEst()) state.mecToday = pts;
+} catch {}
 let mecBusy = null;
 function loadMec() {
   if (mecBusy) return mecBusy;
@@ -941,22 +967,27 @@ function loadMec() {
         state.mecToday = await mecRolling();
       }
       state.mecErr = false;
+      saveMec();
     } catch (e) { console.warn('mec', e); state.mecErr = true; }
     finally { mecBusy = null; }
-    if (period === 'today') drawMix();
+    if (needsMec()) drawMix();
   })();
   return mecBusy;
 }
 
 // week / month / year: built each morning by a GitHub Action from MISO's daily market reports
-let histAt = 0;
-async function loadHistory() {
-  try {
-    const r = await fetch('data/miso_history.json', {cache: 'no-cache'});
-    if (!r.ok) throw new Error('history ' + r.status);
-    state.hist = await r.json(); state.histErr = false; histAt = Date.now();
-  } catch (e) { console.warn('history', e); state.histErr = true; }
-  if (period !== 'today') drawMix();
+let histAt = 0, histBusy = null;
+function loadHistory() {
+  histBusy ||= (async () => {
+    try {
+      const r = await fetch('data/miso_history.json', {cache: 'no-cache'});
+      if (!r.ok) throw new Error('history ' + r.status);
+      state.hist = await r.json(); state.histErr = false; histAt = Date.now();
+    } catch (e) { console.warn('history', e); state.histErr = true; }
+    finally { histBusy = null; }
+    if (period !== 'today') drawMix();
+  })();
+  return histBusy;
 }
 
 function drawLines(el, rows, series, label, what) {
@@ -1037,7 +1068,14 @@ function drawAll() {
   drawHubs();
 }
 
-async function load() {
+// one refresh at a time; lastTry lets a tab that was in the background catch up when it is shown again
+let loadBusy = null, lastTry = 0, dirty = false;
+function load() {
+  if (!loadBusy) { lastTry = Date.now(); loadBusy = loadOnce().finally(() => { loadBusy = null; }); }
+  return loadBusy;
+}
+function render() { if (document.hidden) { dirty = true; return; } drawAll(); }
+async function loadOnce() {
   const jobs = {
     mix: get('FuelMix/Today').then((d) => {
       const by = new Map();
@@ -1083,11 +1121,12 @@ async function load() {
   let okCount = 0;
   res.forEach((r, i) => { if (r.status === 'fulfilled' && r.value && (!Array.isArray(r.value) || r.value.length)) { state[keys[i]] = r.value; okCount++; } else console.warn(keys[i], r.reason); });
   if (okCount) lastOk = new Date();
-  loadMec();
-  if (state.histErr || (histAt && Date.now() - histAt > 3600000)) loadHistory();
+  loadedOnce = true;
+  if (needsMec()) loadMec();
+  if (!state.hist || state.histErr || Date.now() - histAt > 3600000) loadHistory();   // after the live data, not competing with it
   $('dot').classList.toggle('stale', okCount < keys.length);
   $('updated').textContent = lastOk ? `Updated ${fmtFull.format(lastOk)} Central${okCount < keys.length ? ' (some data unavailable)' : ''}` : 'Could not reach MISO; retrying';
-  drawAll();
+  render();
 }
 
 
@@ -1095,6 +1134,7 @@ async function load() {
 const FUELCOL = {'Coal': 'var(--coal)', 'Natural gas': 'var(--gas)', 'Nuclear': 'var(--nuc)', 'Wind': 'var(--wind)', 'Solar': 'var(--sol)',
   'Hydro': '#1f5fa8', 'Storage': 'var(--bat)', 'Oil, biomass & other': 'var(--oth)'};
 let mapData = null;
+const mapHeight = (W) => Math.round(Math.min(W * 1.05, 760));
 async function loadMap() {
   try {
     const [p, s] = await Promise.all([fetch('data/miso_plants.json').then((r) => r.json()), fetch('data/us-states.json').then((r) => r.json())]);
@@ -1114,7 +1154,8 @@ async function loadMap() {
 function drawMap() {
   if (!mapData) return;
   const el = $('c-map'), {p, s} = mapData;
-  const W = el.clientWidth || 800, H = Math.round(Math.min(W * 1.05, 760));
+  const W = el.clientWidth || 800, H = mapHeight(W);
+  el.style.minHeight = H + 'px';
   el.replaceChildren();
   const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img')
     .attr('aria-label', 'Map of power plants in the MISO grid, sized by capacity and colored by fuel');
@@ -1140,11 +1181,26 @@ function drawMap() {
     .on('pointerleave', () => tip.style('display', 'none'));
 }
 
-$('refresh').addEventListener('click', load);
-let rt; new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { drawAll(); drawMap(); }, 120); }).observe(document.querySelector('main'));
+$('refresh').addEventListener('click', () => load());
+// charts depend only on the page width; height changes come from our own redraws, so ignore them
+const mainEl = document.querySelector('main');
+let rt, lastW = mainEl.clientWidth;
+new ResizeObserver(() => {
+  if (mainEl.clientWidth === lastW) return;
+  lastW = mainEl.clientWidth;
+  clearTimeout(rt);
+  rt = setTimeout(() => { if (document.hidden) { dirty = true; return; } if (loadedOnce) drawAll(); drawMap(); }, 120);
+}).observe(mainEl);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (dirty) { dirty = false; drawAll(); drawMap(); }
+  if (Date.now() - lastTry > 5 * 60000) load();   // timers may have been paused while the tab was in the background
+});
+$('c-map').style.minHeight = mapHeight($('c-map').clientWidth || 800) + 'px';
+const mapIO = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { mapIO.disconnect(); loadMap(); } }, {rootMargin: '800px 0px'});
+mapIO.observe($('c-map'));
 load();
-loadHistory();
-loadMap();
+if (period !== 'today') loadHistory();   // otherwise it is fetched right after the live data
 setInterval(load, 5 * 60 * 1000);
 }
 </script>

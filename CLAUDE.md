@@ -8,7 +8,19 @@ Energy-transition charts and a live MISO grid page.
 - Endpoints used: FuelMix/Today, WindSolar/GetCombined, RealTimeTotalLoad,
   MarketPricing/GetExAnteLmp, Snapshot.
 - MISO timestamps are Eastern Standard Time all year (UTC-5); the page shows Central time.
-- Loads d3 7.9.0 from cdnjs (pinned with a Subresource Integrity hash) and Fira Sans from Google Fonts.
+- Self-hosts d3 7.9.0 (docs/vendor/, ISC license; the same bytes as cdnjs, SRI hash kept) and Fira Sans
+  400/500/700, latin subset (docs/fonts/, OFL). The only outside origin is MISO's API (preconnected).
+- Performance (measured 2026-12-18 with headless Chrome, phone profile = 4x CPU, 9 Mbps):
+  - Today's price line needs MISO's whole-day ex-post file (~9 MB gzipped, ~40 MB of JSON by evening).
+    No smaller source exists: the API's only other ex-post feeds are Current (latest interval) and
+    Previous (all of yesterday). So it is fetched only when the today line is shown (needsMec), at low
+    priority, and the parsed points are kept in localStorage (miso-grid:mec-today) so a reload within
+    ~12 minutes needs only Current, and a later visit shows the line while it refreshes.
+  - Charts redraw only when the page WIDTH changes (ResizeObserver); the height-triggered cascade used to
+    redraw everything 5x per load. Until the first load finishes, charts say "Loading…", not an error.
+  - The plant map loads when it comes near the screen (IntersectionObserver); its height is reserved.
+    The history loads right after the live data unless the page opens on another view. No drawing
+    while the tab is hidden; a stale tab reloads when shown again.
 - Partly reported 5-minute fuel-mix intervals (total < 60% of the day's median) are skipped.
 - Demand "actual" = RealTimeTotalLoad.FiveMinTotalLoad (measured); forecast = MediumTermLoadForecast.
   ClearedMW is NOT actual demand.
