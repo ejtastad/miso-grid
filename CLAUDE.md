@@ -73,7 +73,17 @@ Energy-transition charts and a live MISO grid page.
   Authority column, regions on the Region column; "(Adjusted)" net generation columns; hours where fewer
   authorities reported than that month's median are dropped; only full 24-hour days are kept. Days are the
   grid's local STANDARD time (GRIDS[id].std hours behind UTC, default 5; the page's estMs/marketDate use
-  STD). No prices yet (mec null). Normal runs rewrite the last 45 days; --all rebuilds from 2023 (~40 s).
+  STD). Normal runs rewrite the last 45 days (keeping prices already filled); --all rebuilds from 2023.
+- History prices (fill_prices, same script; ms 2 = all 24 hours, 1 = partial, retried 10 days): NYISO
+  mis.nyiso.com/public/csv/rtlbmp/YYYYMM01rtlbmp_zone_csv.zip (hourly integrated RT, Eastern prevailing hour
+  beginning, MEC = median over 11 zones of LBMP - losses + congestion); ISO-NE www.iso-ne.com/histRpts/rt-lmp/
+  lmp_rt_final_YYYYMMDD.csv (2.4 MB/day; hub 4000 Energy Component; hour ending, "02X" = repeated hour; plain
+  tool User-Agents get a redirect, so it sends a Mozilla-style one); CAISO OASIS PRC_INTVL_LMP RTM at
+  TH_NP15_GEN-APND, MCE, 15 days per request, 6 s apart (429 otherwise). A standard-time day's last hour can
+  be in the next day's file, so the next day is fetched too. Normal runs fetch at most 60 days per grid; the
+  full backfill takes about an hour (CAISO). OASIS keeps only ~39 months, so CAISO prices start 2023-09-07
+  (PRICE_KEPT_DAYS stops retries); NYISO's own July 2026 zip lacks 19 days, so those have no price. The page shows these via GRIDS[id].histPrices. ERCOT (archive
+  needs an account), PJM (key) and SPP have no history prices.
   Workflow .github/workflows/update-grid-history.yml, daily 16:37 UTC, concurrency group data-commit.
 - Fuel lists: other grids' history uses ALL_FUELS (9 fuels); live rows are filled to all 9 and GEN = fuels
   used today or in the history (setGen).
@@ -102,8 +112,8 @@ Energy-transition charts and a live MISO grid page.
   Measured on Cloudflare (wrangler tail): 4-11 ms per run, 25+ ms on the first run after a deploy; all
   finished "ok", so the 10 ms limit isn't enforced run by run. New cron schedules took ~10 minutes to start. Local runner without wrangler: node worker/dev/local.mjs 8787, page with
   ?proxy=http://127.0.0.1:8787 (honoured only on localhost). Deploy steps in worker/README.md.
-- Not built yet: prices in the other grids' history (public archives: NYISO, ISO-NE, CAISO OASIS; ERCOT
-  needs an account; PJM needs its Data Miner key, which the user is requesting) and PJM's live 5-minute data.
+- Not built yet: PJM's live 5-minute data and prices (needs its Data Miner key, which the user is
+  requesting), ERCOT history prices (account), SPP prices (portal blocks Cloudflare).
 
 ### Daily history update (GitHub Actions)
 - .github/workflows/update-history.yml runs daily 12:41 UTC (and on demand). It runs

@@ -289,6 +289,10 @@ for (const [id, o] of Object.entries({
 })) GRIDS[id] = {hubWord: 'zone', eia: true, from: 'EIA', source: EIA_SOURCE, ...o};
 for (const [id, h] of Object.entries({ercot: 6, spp: 6, ten: 6, caiso: 8, nw: 8, sw: 7})) GRIDS[id].std = h;
 for (const id of ['se', 'car', 'fla', 'ten', 'nw', 'sw']) GRIDS[id].nomarket = true;
+// grids whose history has prices (scripts/update_grid_history.py)
+GRIDS.nyiso.histPrices = 'History prices are hourly real-time marginal energy cost from NYISO\'s price archive (the median of its 11 zones).';
+GRIDS.isone.histPrices = 'History prices are hourly real-time marginal energy cost from ISO-NE\'s final price reports (the hub\'s energy component).';
+GRIDS.caiso.histPrices = 'History prices are CAISO\'s five-minute real-time marginal energy cost at the NP15 hub (OASIS), averaged by hour; OASIS keeps them only from September 2023.';
 let GRID = GRIDS[window.__grid] && (window.__grid === 'miso' || PROXY) ? window.__grid : 'miso';
 const G = () => GRIDS[GRID];
 // the history's days run midnight to midnight in the grid's STANDARD time (MISO: Eastern Standard), hours behind UTC
@@ -567,7 +571,7 @@ function drawMix() {
   if ((loadedOnce || state.mix) && needsMec() && !state.mecToday && !state.mecErr && !mecBusy) loadMec();
   $('daybar').hidden = period !== 'day';
   // the price line's legend entry, only where the view has prices (other grids' history has none yet)
-  $('mix-legend').firstElementChild.hidden = GRID !== 'miso' && (G().eia || (period !== 'today' && !(period === 'day' && !cmpOn && dayA === todayEst())));
+  $('mix-legend').firstElementChild.hidden = GRID !== 'miso' && (G().eia || (!G().histPrices && period !== 'today' && !(period === 'day' && !cmpOn && dayA === todayEst())));
   $('monthbar').hidden = period !== 'month';
   if (period === 'day') return drawDay();
   if (period === 'month') return drawMonth();
@@ -585,7 +589,7 @@ function drawMix() {
     onPick: period === 'today' ? null : (r) => openDay(marketDate(r.t)),
     label: `Stacked area chart of ${G().name} generation by source, ${PERIODS[period].title.replace('Generation by source', '').replace(/^, /, '').trim()}, with a line for the marginal energy cost`,
   });
-  if (GRID !== 'miso' && data.kind !== 'live') { $('mix-note').textContent = histNote(data.kind === 'hour' ? 'Hourly' : 'Daily'); return; }
+  if (GRID !== 'miso' && data.kind !== 'live') { $('mix-note').textContent = histNote(data.kind === 'hour' ? 'Hourly' : 'Daily') + spikeNote(info); return; }
   let note = MEC_DEF_() + ' ';
   if (G().eia) {
     const age = data.rows.length ? Math.round((Date.now() - data.rows.at(-1).t) / 3600000) : null;
@@ -599,7 +603,8 @@ function drawMix() {
 }
 
 // other grids' history: EIA-930 (no prices yet)
-const PRICE_NOTE = () => (G().nomarket ? ' This region has no wholesale market, so there are no prices.' : ' The history has no prices yet.');
+const PRICE_NOTE = () => (G().histPrices ? ` ${MEC_DEF_()} ${G().histPrices}`
+  : G().nomarket ? ' This region has no wholesale market, so there are no prices.' : ' The history has no prices yet.');
 function histNote(what) {
   return `${what} averages from EIA's hourly grid data (EIA-930), as ${G().eia ? (G().poss || G().name + '\'s') + ' utilities report' : G().name + ' reports'} it; days run midnight to midnight ${G().tzName} standard time and end a day or two ago.${PRICE_NOTE()}`;
 }
@@ -1207,7 +1212,9 @@ function drawText() {
     const b2 = document.createElement('b'); b2.textContent = pct(r[lead]);
     // EIA's hourly data is hours old, so say which hour instead of "right now"
     const when = G().eia ? `in the latest hour reported (${fmtH.format(new Date(+r.t + 3600000))} ${G().tzName})` : 'right now';
-    if (lead === 'Wind') lede.append(`Wind is the largest source of ${who} power ${when}, at `, b1, '.');
+    const cap = (t) => t[0].toUpperCase() + t.slice(1);
+    if (r.Wind < 0.05) lede.append(`${cap(leadName)} makes `, b2, ` of ${who} power ${when}; there's almost no wind generation here.`);
+    else if (lead === 'Wind') lede.append(`Wind is the largest source of ${who} power ${when}, at `, b1, '.');
     else lede.append('Wind is making ', b1, ` of ${who} power ${when}; ${leadName} leads at `, b2, '.');
     const has = (k) => GEN.includes(k), v = (k) => (has(k) ? r[k] : 0);
     $('t-wsk').textContent = has('Solar') ? 'Wind + solar share' : 'Wind share';

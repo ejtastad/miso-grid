@@ -9,7 +9,9 @@ Writes, for each grid, the same shapes the page already reads for MISO:
   docs/data/<grid>_history.json      daily averages since 2023, plus the last 8 days hourly
   docs/data/hourly/<grid>/YYYY-MM.json every day's 24 hours
 Days are the grid's own local STANDARD time (no daylight saving), so every day has 24 hours.
-There are no prices yet (mec = null, mec_status = 0).
+Prices (hourly marginal energy cost, mec_status 2 = final) come from the operators' public archives for
+NYISO, ISO-NE and CAISO; the other grids have none (mec = null, mec_status = 0). ERCOT's archive needs an
+account and PJM's an API key.
 
 Usage: python scripts/update_grid_history.py          # the current six-month file (+ the previous one early in a half)
        python scripts/update_grid_history.py --all    # every file since 2023 (first run / rebuild)
@@ -17,8 +19,13 @@ Usage: python scripts/update_grid_history.py          # the current six-month fi
 import csv
 import io
 import json
+import statistics
 import sys
+import time
+import urllib.error
 import urllib.request
+import zipfile
+from zoneinfo import ZoneInfo
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -44,6 +51,125 @@ SRC = [("from Coal", "Coal"), ("from Natural Gas", "Gas"), ("from Nuclear", "Nuc
        ("from Solar with", "Solar"), ("from Wind with", "Wind"), ("from Battery", "Battery"),
        ("from Other Energy Storage", "Battery"), ("from Unknown Energy Storage", "Battery"),
        ("from Geothermal", "Other"), ("from Other Fuel", "Other"), ("from Unknown Fuel", "Other")]
+
+
+# ---------- prices: {date: {hour index: mec}} in the grid's standard time ----------
+EASTERN = ZoneInfo("America/New_York")
+PRICE_UA = {"User-Agent": "Mozilla/5.0 (compatible; miso-grid history; github.com/ejtastad/miso-grid)"}   # ISO-NE redirects plain tool names
+PRICE_GRIDS = {"nyiso", "isone", "caiso"}
+PRICE_FETCH_DAYS = 60      # a normal run fetches prices for at most this many days per grid (--all: no limit)
+PRICE_KEPT_DAYS = {"caiso": 1150}   # CAISO OASIS keeps only ~39 months of five-minute prices: don't ask for older days
+
+
+def get(url, ua=PRICE_UA, tries=3):
+    for k in range(tries):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=ua), timeout=180) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            if k == tries - 1:
+                raise
+        except (urllib.error.URLError, TimeoutError):
+            if k == tries - 1:
+                raise
+        time.sleep(10 * (k + 1))
+
+
+def put(out, t_start_utc, std, v):
+    """Add a price for the hour (or interval) starting at t_start_utc, filed under the grid's standard-time day/hour."""
+    loc = t_start_utc - timedelta(hours=std)
+    out.setdefault(loc.date(), {}).setdefault(loc.hour, []).append(v)
+
+
+def eastern_to_utc(day, hour, fold):
+    return datetime(day.year, day.month, day.day, hour, tzinfo=EASTERN, fold=fold).astimezone(timezone.utc).replace(tzinfo=timezone.utc)
+
+
+NY_ZONES = {"CAPITL", "CENTRL", "DUNWOD", "GENESE", "HUD VL", "LONGIL", "MHK VL", "MILLWD", "N.Y.C.", "NORTH", "WEST"}
+def prices_nyiso(days, std):
+    """NYISO hourly integrated real-time LBMP by zone, one zip per month. LBMP = energy + losses - congestion."""
+    out = {}
+    for mo in sorted({d.strftime("%Y%m") for d in days}):
+        raw = get(f"http://mis.nyiso.com/public/csv/rtlbmp/{mo}01rtlbmp_zone_csv.zip")
+        if not raw:
+            continue
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            for name in sorted(z.namelist()):
+                by = defaultdict(list)
+                seen = defaultdict(int)
+                for row in csv.DictReader(io.TextIOWrapper(z.open(name), "utf-8-sig")):
+                    if row["Name"] not in NY_ZONES:
+                        continue
+                    ts = datetime.strptime(row["Time Stamp"], "%m/%d/%Y %H:%M")
+                    key = (ts, row["Name"])
+                    fold = seen[key]; seen[key] += 1       # the repeated 1 AM hour in November
+                    try:
+                        e = float(row["LBMP ($/MWHr)"]) - float(row["Marginal Cost Losses ($/MWHr)"]) + float(row["Marginal Cost Congestion ($/MWHr)"])
+                    except ValueError:
+                        continue
+                    by[(ts, fold)].append(e)
+                for (ts, fold), vals in by.items():
+                    put(out, eastern_to_utc(ts.date(), ts.hour, min(fold, 1)), std, statistics.median(vals))
+    return out
+
+
+def prices_isone(days, std):
+    """ISO-NE final hourly real-time LMP report, one file per day; the hub's Energy Component is the MEC."""
+    out = {}
+    for d in sorted(days):
+        raw = get(f"https://www.iso-ne.com/histRpts/rt-lmp/lmp_rt_final_{d.strftime('%Y%m%d')}.csv")
+        if not raw:
+            continue
+        for row in csv.reader(io.StringIO(raw.decode("utf-8-sig"))):
+            if len(row) < 8 or row[0] != "D" or row[3] != "4000":
+                continue
+            he, fold = row[2], 0
+            if he.endswith("X"):
+                he, fold = he[:-1], 1                # the repeated hour when daylight saving ends
+            day = datetime.strptime(row[1], "%m/%d/%Y").date()
+            try:
+                put(out, eastern_to_utc(day, int(he) - 1, fold), std, float(row[7]))
+            except ValueError:
+                continue
+    return out
+
+
+def prices_caiso(days, std):
+    """CAISO OASIS five-minute real-time prices at the NP15 hub; MCE (energy component) is the MEC. 15 days per request."""
+    out = {}
+    ds = sorted(days)
+    i = 0
+    while i < len(ds):
+        a = ds[i]
+        b = a + timedelta(days=15)
+        while i < len(ds) and ds[i] < b:
+            i += 1
+        start = datetime(a.year, a.month, a.day, tzinfo=timezone.utc) + timedelta(hours=std)
+        end = min(datetime(b.year, b.month, b.day, tzinfo=timezone.utc) + timedelta(hours=std), datetime.now(timezone.utc))
+        url = ("https://oasis.caiso.com/oasisapi/SingleZip?resultformat=6&queryname=PRC_INTVL_LMP&version=3&market_run_id=RTM"
+               f"&node=TH_NP15_GEN-APND&startdatetime={start.strftime('%Y%m%dT%H:%M-0000')}&enddatetime={end.strftime('%Y%m%dT%H:%M-0000')}")
+        raw = get(url)
+        time.sleep(6)                                 # OASIS answers 429 to requests closer than about 5 s
+        if not raw or raw[:2] != b"PK":
+            continue
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            for name in z.namelist():
+                if not name.endswith(".csv"):
+                    continue
+                for row in csv.DictReader(io.TextIOWrapper(z.open(name), "utf-8-sig")):
+                    if row.get("LMP_TYPE") != "MCE":
+                        continue
+                    t = datetime.fromisoformat(row["INTERVALSTARTTIME_GMT"]).astimezone(timezone.utc)
+                    try:
+                        put(out, t, std, float(row["VALUE"]))
+                    except ValueError:
+                        continue
+    return out
+
+
+PRICE_SOURCES = {"nyiso": prices_nyiso, "isone": prices_isone, "caiso": prices_caiso}
 
 
 def halves(all_files, today):
@@ -140,6 +266,41 @@ def save(path, data):
     return True
 
 
+def fill_prices(g, std, all_files):
+    """Fill in hourly prices for days that have none yet (normal runs: at most PRICE_FETCH_DAYS days)."""
+    files = sorted((DATA / "hourly" / g).glob("*.json"))
+    months = {p: json.loads(p.read_text()) for p in files}
+    recent = date.today() - timedelta(days=10)
+    # no prices yet, or only some hours (retried for 10 days)
+    oldest = date.today() - timedelta(days=PRICE_KEPT_DAYS.get(g, 100000))
+    need = sorted((date.fromisoformat(d) for m in months.values() for d, rec in m["days"].items()
+                   if date.fromisoformat(d) >= oldest and (rec["ms"] == 0 or (rec["ms"] == 1 and date.fromisoformat(d) >= recent))), reverse=True)
+    if not all_files:
+        need = need[:PRICE_FETCH_DAYS]
+    if not need:
+        return
+    print(f"{g}: fetching prices for {len(need)} days", flush=True)
+    try:
+        # a standard-time day's last hour can sit in the next day's file (daylight saving time)
+        got = PRICE_SOURCES[g](set(need) | {d + timedelta(days=1) for d in need if d < date.today()}, std)
+    except Exception as e:                       # a price archive being down must not stop the history update
+        print(f"{g}: prices failed: {e}", flush=True)
+        return
+    for p, m in months.items():
+        changed = False
+        for d, rec in m["days"].items():
+            hours = got.get(date.fromisoformat(d))
+            if rec["ms"] == 2 or not hours or len(hours) < 20:
+                continue
+            for i in range(24):
+                if hours.get(i):
+                    rec["h"][i][-1] = round(sum(hours[i]) / len(hours[i]), 2)
+            rec["ms"] = 2 if len(hours) == 24 else 1
+            changed = True
+        if changed:
+            save(p, m)
+
+
 def main():
     all_files = "--all" in sys.argv
     today = datetime.now(timezone.utc).date()
@@ -160,16 +321,24 @@ def main():
             p = DATA / "hourly" / g / f"{mo}.json"
             old = json.loads(p.read_text())["days"] if p.exists() else {}
             for d, h in new.items():
-                old[d] = {"ms": 0, "h": [row + [None] for row in h]}
+                was = old.get(d)                     # keep prices already filled in
+                old[d] = {"ms": was["ms"] if was else 0,
+                          "h": [row + [was["h"][i][-1] if was else None] for i, row in enumerate(h)]}
             save(p, {"month": mo, "fuels": FUELS, "columns": FUELS + ["mec"],
                      "time": f"24 rows per day, hour ending 1-24, local standard time (UTC-{std}); ms = price status",
                      "days": dict(sorted(old.items()))})
+        if g in PRICE_SOURCES:
+            fill_prices(g, std, all_files)
         # the summary file is rebuilt from every month file, so a partial run never loses old days
         every = {}
         for p in sorted((DATA / "hourly" / g).glob("*.json")):
             every.update(json.loads(p.read_text())["days"])
         ds = sorted(every)
-        daily = [[d] + [round(sum(r[i] for r in every[d]["h"]) / 24, 2) for i in range(len(FUELS))] + [None, 0] for d in ds]
+        def day_mec(rec):
+            ps = [r[-1] for r in rec["h"] if r[-1] is not None]
+            return round(sum(ps) / len(ps), 2) if len(ps) >= 20 else None
+        daily = [[d] + [round(sum(r[i] for r in every[d]["h"]) / 24, 2) for i in range(len(FUELS))]
+                 + [day_mec(every[d]), every[d]["ms"] if day_mec(every[d]) is not None else 0] for d in ds]
         hourly = [[d, i + 1] + r for d in ds[-HOURLY_DAYS:] for i, r in enumerate(every[d]["h"])]
         hist = {"source": f"EIA-930 hourly grid data, six-month BALANCE files ({code}); net generation by fuel, adjusted",
                 "time": f"days and hour ending in local standard time (UTC-{std})",
