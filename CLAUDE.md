@@ -30,15 +30,22 @@ Energy-transition charts and a live MISO grid page.
   - Day: date picker for any day (hourly, docs/data/hourly/YYYY-MM.json, fetched per month); today shows
     the live 5-minute data. "Compare with" adds a second day: both stacked charts on shared GW and $
     scales, an hourly price overlay and a side-by-side table. With today, only the hours both days have
-    are compared (today averaged into hours). The address bar keeps the view: #day=YYYY-MM-DD&vs=YYYY-MM-DD,
-    #week, #month, #year.
+    are compared (today averaged into hours).
+  - Month: "Past 30 days" or any calendar month (select, ‹ › step through it). "Compare with" puts the
+    same month (or the same 30 dates) in an earlier year beside it: two stacked charts on shared scales,
+    a daily price overlay lined up by day, and a side-by-side table (incl. total TWh). For the current,
+    partial month only the days both have go in the table. Day and month comparisons share drawPair(),
+    drawMecCompare() (hourSlots/daySlots) and cmpTable().
+  - The address bar keeps the view: #day=YYYY-MM-DD&vs=YYYY-MM-DD, #month=YYYY-MM&vs=YYYY,
+    #month&vs=YYYY (past 30 days), #week, #month, #year.
 
 ### Daily history update (GitHub Actions)
 - .github/workflows/update-history.yml runs daily 12:41 UTC (and on demand). It runs
   scripts/update_history.py, which fills in missing market days from MISO's market reports:
   YYYYMMDD_sr_gfm.xlsx (real-time fuel mix by hour; the file date is the PUBLISH date, it covers the
   day before) and YYYYMMDD_rt_lmp_final.csv, else _prelim.csv (hourly LMP/MCC/MLC per node; MEC = median
-  over the hubs). Preliminary prices are upgraded to final for 21 days. Hydro is counted as Other,
+  over the hubs). History starts 2023-01-01 (HISTORY_START; MISO's reports in this format begin there).
+  Preliminary prices are upgraded to final for 21 days. Hydro is counted as Other,
   like MISO's live fuel mix. Daily rows are kept forever; miso_history.json also carries the last 8 days
   hourly (week view), and docs/data/hourly/YYYY-MM.json keeps every day's 24 hours (day view). Files are
   rewritten only when their data changes, so a run with nothing new commits nothing.

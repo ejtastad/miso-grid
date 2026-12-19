@@ -77,12 +77,13 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
 [hidden]{display:none!important}
 .daybar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:4px 0 12px}
 .dpick{display:inline-flex;align-items:center;gap:4px}
-.dpick input{font:inherit;font-size:14px;min-height:36px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);color-scheme:light dark}
-.dpick input:focus-visible,.cmp input:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
+.dpick input,.dpick select{font:inherit;font-size:14px;min-height:36px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);color-scheme:light dark}
+.dpick input:focus-visible,.dpick select:focus-visible,.cmp input:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
 .step{min-width:36px;padding:4px 0;font-size:17px;line-height:1}
 .step:disabled{opacity:.35;cursor:default}
 .cmp{display:inline-flex;align-items:center;gap:7px;font-size:14px;cursor:pointer}
 .cmp input{width:17px;height:17px;margin:0;accent-color:var(--ink)}
+.cmp:has(input:disabled){opacity:.5;cursor:default}
 .quick{display:inline-flex;flex-wrap:wrap;gap:6px}
 .quick button{font-size:13px;min-height:32px;padding:4px 10px;color:var(--mute)}
 .cmpgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:14px 22px}
@@ -122,6 +123,15 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
     <div class="quick" id="cmp-quick" hidden>
       <button type="button" data-back="1">Day before</button><button type="button" data-back="7">Week before</button><button type="button" data-back="year">Year before</button>
     </div>
+  </div>
+  <div class="daybar" id="monthbar" hidden>
+    <div class="dpick">
+      <button type="button" class="step" id="mon-prev" aria-label="Earlier month">&lsaquo;</button>
+      <select id="mon-a" aria-label="Month to show"></select>
+      <button type="button" class="step" id="mon-next" aria-label="Later month">&rsaquo;</button>
+    </div>
+    <label class="cmp" id="mcmp-label"><input type="checkbox" id="mcmp-on">Compare with</label>
+    <div class="dpick" id="mpick-b" hidden><select id="mon-b" aria-label="Year to compare with"></select></div>
   </div>
   <ul class="legend">
     <li class="mec"><i class="mecl"></i>Marginal energy cost, $/MWh (right axis)</li>
@@ -180,7 +190,7 @@ footer{color:var(--mute);font-size:13px;line-height:1.55;max-width:80ch}
 footer a{color:inherit}
 </style>
 <footer>
-  <p>Data: MISO's public real-time data (<a href="https://public-api.misoenergy.org/">public-api.misoenergy.org</a>), fetched by your browser each time the page refreshes. MISO reports in Eastern Standard Time; times here are shown in Central time. Generation shares leave out imports and battery charging. Day, week, month and year views and their prices: MISO's daily market reports (real-time generation fuel mix and real-time LMPs), added each morning. MISO is the grid operator for 15 central U.S. states from Minnesota to Louisiana, plus Manitoba. Power plant map: EIA Form 860M (Preliminary Monthly Electric Generator Inventory), refreshed weekly. Not affiliated with MISO.</p>
+  <p>Data: MISO's public real-time data (<a href="https://public-api.misoenergy.org/">public-api.misoenergy.org</a>), fetched by your browser each time the page refreshes. MISO reports in Eastern Standard Time; times here are shown in Central time. Generation shares leave out imports and battery charging. Day, week, month and year views and their prices: MISO's daily market reports (real-time generation fuel mix and real-time LMPs) since January 1, 2023, added each morning. MISO is the grid operator for 15 central U.S. states from Minnesota to Louisiana, plus Manitoba. Power plant map: EIA Form 860M (Preliminary Monthly Electric Generator Inventory), refreshed weekly. Not affiliated with MISO.</p>
 </footer>
 </main>
 
@@ -372,7 +382,8 @@ function stackChart(el, data, o = {}) {
   const {W, svg, tip} = frame(el, H);
   svg.attr('aria-label', o.label || 'Stacked area chart of MISO generation by source, with a line for the marginal energy cost');
   const st = d3.stack().keys(GEN)(rows);
-  const xdom = kind === 'dayh' ? [hourOf(data.date, 0), hourOf(data.date, 23)] : d3.extent(rows, (r) => r.t);
+  const xdom = o.dates ? [noonOf(o.dates[0]), noonOf(o.dates.at(-1))]
+    : kind === 'dayh' ? [hourOf(data.date, 0), hourOf(data.date, 23)] : d3.extent(rows, (r) => r.t);
   const x = d3.scaleUtc().domain(xdom).range([m.l, W - m.r]);
   const y = d3.scaleLinear().domain([0, o.gwMax || d3.max(st.at(-1), (p) => p[1]) * 1.05]).nice().range([H - m.b, m.t]);
 
@@ -382,8 +393,9 @@ function stackChart(el, data, o = {}) {
     tickVals = rows.filter((r) => fmtH.format(r.t) === '12 PM').map((r) => r.t);
     tickFmt = (t) => `${fmtWk.format(t)} ${fmtDay.format(t)}`;
   } else if (kind === 'day' && o.span === 'month') {
-    const k = Math.max(1, Math.ceil(rows.length / Math.max(2, Math.floor((W - m.l - m.r) / 62))));
-    tickVals = rows.filter((r, i) => (rows.length - 1 - i) % k === 0).map((r) => r.t);
+    const ts = o.dates ? o.dates.map(noonOf) : rows.map((r) => r.t);   // calendar months count from the 1st, else back from the last day
+    const k = Math.max(1, Math.ceil(ts.length / Math.max(2, Math.floor((W - m.l - m.r) / 62))));
+    tickVals = ts.filter((t, i) => (o.calendar ? i : ts.length - 1 - i) % k === 0);
     tickFmt = (t) => fmtMD.format(t);
   } else if (kind === 'day') {
     const starts = rows.filter((r) => fmtDay.format(r.t) === '1');
@@ -440,10 +452,12 @@ function message(el, text, isErr) {
 }
 
 function drawMix() {
+  $('daybar').hidden = period !== 'day';
+  $('monthbar').hidden = period !== 'month';
   if (period === 'day') return drawDay();
+  if (period === 'month') return drawMonth();
   ++drawTok;
   const el = $('c-mix'), data = mixRows();
-  $('daybar').hidden = true;
   $('mix-title').textContent = PERIODS[period].title;
   $('mix-sub').textContent = PERIODS[period].sub;
   if (!data || !data.rows.length) {
@@ -501,12 +515,22 @@ async function drawDay() {
   if (tok !== drawTok) return;
   if (!a || !b || !a.rows.length || !b.rows.length) return dayMissing(el, [(!a || !a.rows.length) && dayA, (!b || !b.rows.length) && dayB].filter(Boolean));
 
+  const names = [shortDate(a.date, b.date), shortDate(b.date, a.date)];
+  const mi = drawPair(el, a, b, {
+    heads: [a, b].map((d, k) => names[k] + (d.partial ? ' (today so far)' : '')), names, unit: 'hour',
+    chart: (d) => ({label: `Stacked area chart of generation by source on ${longDate(d.date)}`}),
+    mecTitle: 'Marginal energy cost by hour, $/MWh', mec: hourSlots(a, b),
+  });
+  $('mix-note').textContent = dayNote([a, b]) + (mi ? spikeNote(mi) : '');
+}
+
+// two days or two months side by side on shared scales, both price lines on one chart, and a summary table.
+// o: {heads, names, unit ('hour' | 'day'), chart(d) (extra stackChart options), mecTitle, mec (slot options)}
+function drawPair(el, a, b, o) {
   el.replaceChildren();
   const grid = el$('div', 'cmpgrid'), boxes = [];
-  for (const [d, other] of [[a, b], [b, a]]) {
+  for (const head of o.heads) {
     const box = el$('div', 'cmpbox'), chart = el$('div', 'chart');
-    let head = shortDate(d.date, other.date);
-    if (d.partial) head += ' (today so far)';
     box.append(el$('h3', '', head), chart);
     grid.append(box); boxes.push(chart);
   }
@@ -514,39 +538,56 @@ async function drawDay() {
   const gwMax = d3.max([a, b], (d) => d3.max(d.rows, totalOf)) * 1.05;
   const prices = [...a.mec, ...b.mec].map((p) => p.v);
   const mi = prices.length ? mecDomain(prices) : null;
-  const infoA = stackChart(boxes[0], a, {H: 250, gwMax, mecInfo: mi, label: `Stacked area chart of generation by source on ${longDate(a.date)}`});
-  stackChart(boxes[1], b, {H: 250, gwMax, mecInfo: mi, label: `Stacked area chart of generation by source on ${longDate(b.date)}`});
+  [a, b].forEach((d, k) => stackChart(boxes[k], d, {H: 250, gwMax, mecInfo: mi, ...o.chart(d)}));
 
-  const ov = el$('div', 'cmpbox');
-  const lg = el$('ul', 'legend');
-  const la = el$('li', 'mec'); la.append(el$('i', 'mecl'), shortDate(a.date, b.date));
-  const lb = el$('li'); const ib = el$('i', 'dash'); ib.style.color = 'var(--mute)'; lb.append(ib, shortDate(b.date, a.date));
+  const ov = el$('div', 'cmpbox'), lg = el$('ul', 'legend');
+  const la = el$('li', 'mec'); la.append(el$('i', 'mecl'), o.names[0]);
+  const lb = el$('li'), ib = el$('i', 'dash'); ib.style.color = 'var(--mute)'; lb.append(ib, o.names[1]);
   lg.append(la, lb);
   const ovChart = el$('div', 'chart');
   ovChart.style.minHeight = '200px';
-  ov.append(el$('h3', '', 'Marginal energy cost by hour, $/MWh'), lg, ovChart);
+  ov.append(el$('h3', '', o.mecTitle), lg, ovChart);
   el.append(ov);
-  drawMecCompare(ovChart, a, b, mi);
+  drawMecCompare(ovChart, a, b, mi, o.mec);
 
   const tb = el$('div', 'cmpbox');
-  tb.append(el$('h3', '', 'Side by side'), cmpTable(a, b));
+  tb.append(el$('h3', '', 'Side by side'), cmpTable(a, b, {unit: o.unit, nameA: o.names[0], nameB: o.names[1]}));
   el.append(tb);
-  $('mix-note').textContent = dayNote([a, b]) + (mi ? spikeNote({dom: mi.dom, mx: mi.mx, mn: mi.mn}) : '');
-  return infoA;
+  return mi;
 }
 
-// both days' hourly marginal energy cost on one chart
-function drawMecCompare(el, a, b, mi) {
+// slots for the price chart: the 24 hours of two days ...
+function hourSlots(a, b) {
+  const nm = [shortDate(a.date, b.date), shortDate(b.date, a.date)];
+  return {
+    n: 24, lab: (i) => fmtH.format(hourOf(a.date, i)), head: (i) => hourSpan(hourOf(a.date, i)),
+    // label the same Central-time hours as the charts above (12 AM, 3 AM, ...)
+    ticks: (w) => { const every = w < 460 ? 6 : 3; return d3.range(24).filter((i) => (+fmtH24.format(hourOf(a.date, i)) % 24) % every === 0); },
+    nameA: () => nm[0], nameB: () => nm[1],
+    label: `Line chart of hourly marginal energy cost on ${longDate(a.date)} and ${longDate(b.date)}`,
+  };
+}
+// ... or the days of two months (or 30-day spans), lined up by position
+function daySlots(a, b) {
+  const n = Math.max(a.dates.length, b.dates.length), ref = (i) => a.dates[i] || b.dates[i];
+  const md = (i) => fmtMD.format(noonOf(ref(i)));
+  return {
+    n, lab: md, head: md,
+    ticks: (w) => { const k = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(w / 62)))); return d3.range(n).filter((i) => (a.calendar ? i : n - 1 - i) % k === 0); },
+    nameA: (i) => (a.dates[i] || '').slice(0, 4) || a.short, nameB: (i) => (b.dates[i] || '').slice(0, 4) || b.short,
+    label: `Line chart of daily average marginal energy cost, ${a.label} and ${b.label}`,
+  };
+}
+
+// two periods' marginal energy cost on one chart, slot by slot; o from hourSlots() or daySlots()
+function drawMecCompare(el, a, b, mi, o) {
   if (!mi) return message(el, 'No prices for these days.');
-  const H = 200, m = {t: 10, r: 12, b: 24, l: 50};
+  const H = 200, m = {t: 10, r: 24, b: 24, l: 50};   // room for the last date label
   const {W, svg, tip} = frame(el, H);
-  svg.attr('aria-label', `Line chart of hourly marginal energy cost on ${longDate(a.date)} and ${longDate(b.date)}`);
-  const x = d3.scaleLinear().domain([0, 23]).range([m.l, W - m.r]);
+  svg.attr('aria-label', o.label);
+  const x = d3.scaleLinear().domain([0, o.n - 1]).range([m.l, W - m.r]);
   const y = d3.scaleLinear().domain(mi.dom).range([H - m.b, m.t]).clamp(true);
-  const lab = (i) => fmtH.format(hourOf(a.date, i));
-  const every = W < 520 ? 6 : 3;   // label the same Central-time hours as the charts above (12 AM, 3 AM, ...)
-  const ticks = d3.range(24).filter((i) => { const h = +fmtH24.format(hourOf(a.date, i)) % 24; return h % every === 0; });
-  axes(svg, x, y, W, H, m, lab, 4, ticks, usdTick);
+  axes(svg, x, y, W, H, m, o.lab, 4, o.ticks(W - m.l - m.r), usdTick);
   const pts = (d) => d.rows.filter((r) => r.mec !== null && r.mec !== undefined).map((r) => ({i: r.i, v: r.mec}));
   const line = d3.line().x((p) => x(p.i)).y((p) => y(p.v));
   svg.append('path').datum(pts(b)).attr('fill', 'none').attr('stroke', 'var(--mute)').attr('stroke-width', 2).attr('stroke-dasharray', '5 4').attr('d', line);
@@ -556,13 +597,13 @@ function drawMecCompare(el, a, b, mi) {
   const rule = svg.append('line').attr('y1', m.t).attr('y2', H - m.b).attr('stroke', 'var(--mute)').style('display', 'none');
   svg.append('rect').attr('x', m.l).attr('y', m.t).attr('width', W - m.l - m.r).attr('height', H - m.t - m.b).attr('fill', 'transparent')
     .on('pointermove', (ev) => {
-      const i = Math.max(0, Math.min(23, Math.round(x.invert(d3.pointer(ev)[0]))));
+      const i = Math.max(0, Math.min(o.n - 1, Math.round(x.invert(d3.pointer(ev)[0]))));
       rule.attr('x1', x(i)).attr('x2', x(i)).style('display', null);
       tip.style('display', null).selectAll('*').remove();
-      tip.append('div').append('b').text(hourSpan(hourOf(a.date, i)));
+      tip.append('div').append('b').text(o.head(i));
       const va = byA.get(i), vb = byB.get(i);
-      tip.append('div').text(`${shortDate(a.date, b.date)}: ${va === undefined ? '—' : usd(va)}`);
-      tip.append('div').text(`${shortDate(b.date, a.date)}: ${vb === undefined ? '—' : usd(vb)}`);
+      tip.append('div').text(`${o.nameA(i)}: ${va === undefined ? '—' : usd(va)}`);
+      tip.append('div').text(`${o.nameB(i)}: ${vb === undefined ? '—' : usd(vb)}`);
       if (va !== undefined && vb !== undefined) tip.append('div').style('color', 'var(--mute)').text(`Difference: ${signed(va - vb, usd)}`);
       placeTip(tip, x(i), W, m.t);
     })
@@ -573,12 +614,15 @@ const signed = (v, f) => { const a = f(Math.abs(v)); return a === f(0) ? '±' + 
 const gw = (v) => `${v.toFixed(1)} GW`;
 const pct = (v) => `${v.toFixed(1)}%`;
 const pts = (v) => `${v.toFixed(1)} pts`;
+const twh = (v) => `${v.toFixed(1)} TWh`;
 
-// summary table over the hours both days have (all 24 unless one of them is today)
-function cmpTable(a, b) {
+// summary table over the slots both periods have: the hours of two days (all 24 unless one is today)
+// or the days of two months. o: {unit: 'hour' | 'day', nameA, nameB}
+function cmpTable(a, b, o) {
+  const hourly = o.unit === 'hour', when = (r) => (hourly ? fmtH : fmtMD).format(r.t), at = hourly ? 'at' : 'on';
   const bi = new Map(b.rows.map((r) => [r.i, r]));
   const A = a.rows.filter((r) => bi.has(r.i)), B = A.map((r) => bi.get(r.i));
-  if (!A.length) return el$('p', 'sub', 'No hours to compare yet.');
+  if (!A.length) return el$('p', 'sub', hourly ? 'No hours to compare yet.' : 'No days to compare.');
   const stats = (rs) => {
     const sum = d3.sum(rs, totalOf);
     const priced = rs.filter((r) => r.mec !== null && r.mec !== undefined);
@@ -596,29 +640,173 @@ function cmpTable(a, b) {
   const sa = stats(A), sb = stats(B);
   const rows = [
     ['Average generation', gw(sa.total), gw(sb.total), signed(sa.total - sb.total, gw)],
+    ...(hourly ? [] : [['Total generation', twh(sa.sum * 0.024), twh(sb.sum * 0.024), signed((sa.sum - sb.sum) * 0.024, twh)]]),
     ...[...GEN].reverse().map((k) => [k, `${gw(sa.fuel[k])} (${Math.round(sa.share[k])}%)`, `${gw(sb.fuel[k])} (${Math.round(sb.share[k])}%)`, signed(sa.fuel[k] - sb.fuel[k], gw)]),
     ['Wind + solar share', pct(sa.ws), pct(sb.ws), signed(sa.ws - sb.ws, pts)],
     ['Carbon-free share', pct(sa.cf), pct(sb.cf), signed(sa.cf - sb.cf, pts)],
-    ['Busiest hour', `${gw(totalOf(sa.peak))} at ${fmtH.format(sa.peak.t)}`, `${gw(totalOf(sb.peak))} at ${fmtH.format(sb.peak.t)}`, signed(totalOf(sa.peak) - totalOf(sb.peak), gw)],
+    [hourly ? 'Busiest hour' : 'Busiest day', `${gw(totalOf(sa.peak))} ${at} ${when(sa.peak)}`, `${gw(totalOf(sb.peak))} ${at} ${when(sb.peak)}`, signed(totalOf(sa.peak) - totalOf(sb.peak), gw)],
   ];
   if (sa.mec !== null && sb.mec !== null) rows.push(
     ['Average marginal energy cost', usd(sa.mec), usd(sb.mec), signed(sa.mec - sb.mec, usd)],
-    ['Highest hourly cost', `${usd(sa.hi.mec)} at ${fmtH.format(sa.hi.t)}`, `${usd(sb.hi.mec)} at ${fmtH.format(sb.hi.t)}`, signed(sa.hi.mec - sb.hi.mec, usd)],
-    ['Lowest hourly cost', `${usd(sa.lo.mec)} at ${fmtH.format(sa.lo.t)}`, `${usd(sb.lo.mec)} at ${fmtH.format(sb.lo.t)}`, signed(sa.lo.mec - sb.lo.mec, usd)]);
+    [hourly ? 'Highest hourly cost' : 'Costliest day (average)', `${usd(sa.hi.mec)} ${at} ${when(sa.hi)}`, `${usd(sb.hi.mec)} ${at} ${when(sb.hi)}`, signed(sa.hi.mec - sb.hi.mec, usd)],
+    [hourly ? 'Lowest hourly cost' : 'Cheapest day (average)', `${usd(sa.lo.mec)} ${at} ${when(sa.lo)}`, `${usd(sb.lo.mec)} ${at} ${when(sb.lo)}`, signed(sa.lo.mec - sb.lo.mec, usd)]);
   const t = el$('table', 'cmptable'), head = el$('thead'), hr = el$('tr');
-  for (const h of ['', shortDate(a.date, b.date), shortDate(b.date, a.date), 'Difference']) hr.append(el$('th', '', h));
+  for (const h of ['', o.nameA, o.nameB, 'Difference']) hr.append(el$('th', '', h));
   head.append(hr);
   const body = el$('tbody');
   for (const r of rows) { const tr = el$('tr'); tr.append(el$('th', '', r[0])); for (const c of r.slice(1)) tr.append(el$('td', '', c)); body.append(tr); }
   t.append(head, body);
   const wrap = el$('div', 'tablewrap');
   wrap.append(t);
-  let cap = `Difference = ${shortDate(a.date, b.date)} minus ${shortDate(b.date, a.date)}.`;
-  if (A.length < 24 && A.length) cap += ` Only the hours both days have are compared: ${fmtH.format(A[0].t)} to ${fmtH.format(new Date(+A.at(-1).t + 3600000))} Central.`;
+  let cap = `Difference = ${o.nameA} minus ${o.nameB}.`;
+  if (hourly && A.length < 24) cap += ` Only the hours both days have are compared: ${fmtH.format(A[0].t)} to ${fmtH.format(new Date(+A.at(-1).t + 3600000))} Central.`;
+  if (!hourly && A.length < Math.max(a.dates.length, b.dates.length)) cap += ` Only the ${A.length} days both have are compared, ${when(A[0])} to ${when(A.at(-1))}.`;
   const box = el$('div');
   box.append(wrap, el$('p', 'sub', cap));
   return box;
 }
+
+
+// ---------- month view: past 30 days or a calendar month, optionally beside the same dates in an earlier year ----------
+let monthA = '', monthCmp = false, vsYear = null, dailyIdx = null;   // monthA '' = past 30 days, else 'YYYY-MM'
+const MONTH = /^\d{4}-\d{2}$/;
+const fmtMonthLong = new Intl.DateTimeFormat('en-US', {timeZone: 'UTC', month: 'long', year: 'numeric'});
+const fmtMonthShort = new Intl.DateTimeFormat('en-US', {timeZone: 'UTC', month: 'short', year: 'numeric'});
+const fmtMDY = new Intl.DateTimeFormat('en-US', {timeZone: TZ, month: 'short', day: 'numeric', year: 'numeric'});
+const p2 = (n) => String(n).padStart(2, '0');
+const monthName = (mo) => fmtMonthLong.format(new Date(mo + '-15T12:00:00Z'));
+const monthShort = (mo) => fmtMonthShort.format(new Date(mo + '-15T12:00:00Z'));
+const daysIn = (mo) => { const [y, m] = ymd(mo); return new Date(Date.UTC(y, m, 0)).getUTCDate(); };
+const monthDates = (mo) => d3.range(1, daysIn(mo) + 1).map((d) => `${mo}-${p2(d)}`);
+const dateRange = (s, e) => { const out = []; for (let d = s; d <= e; d = addDays(d, 1)) out.push(d); return out; };
+const shiftYears = (s, k) => { const [y, m, d] = ymd(s), mo = `${y - k}-${p2(m)}`; return `${mo}-${p2(Math.min(d, daysIn(mo)))}`; };
+const rangeLabel = (ds) => `${(ds[0].slice(0, 4) === ds.at(-1).slice(0, 4) ? fmtMD : fmtMDY).format(noonOf(ds[0]))} – ${fmtMDY.format(noonOf(ds.at(-1)))}`;
+const monthPartial = (mo) => lastDay().startsWith(mo) && lastDay() < monthDates(mo).at(-1);
+
+function dailyMap() {
+  if (!dailyIdx || dailyIdx.h !== state.hist) dailyIdx = {h: state.hist, m: new Map(state.hist.daily.map((r) => [r[0], r]))};
+  return dailyIdx.m;
+}
+function histMonths() {   // newest first
+  const out = [], first = firstDay().slice(0, 7);
+  for (let mo = lastDay().slice(0, 7); mo >= first;) {
+    out.push(mo);
+    const [y, m] = ymd(mo);
+    mo = m === 1 ? `${y - 1}-12` : `${y}-${p2(m - 1)}`;
+  }
+  return out;
+}
+// daily rows for a list of dates; i is the position, so two periods line up day by day
+function periodData(dates) {
+  const dm = dailyMap(), ix = (k) => state.hist.fuels.indexOf(k), rows = [];
+  dates.forEach((s, i) => {
+    const r = dm.get(s);
+    if (!r) return;
+    const o = {t: noonOf(s), date: s, i, mec: r.at(-2), ms: r.at(-1)};
+    for (const g of GEN) o[g] = r[1 + ix(g)];
+    rows.push(o);
+  });
+  return {rows, mec: mecOf(rows), kind: 'day', dates};
+}
+function periodA() {
+  if (monthA) return {...periodData(monthDates(monthA)), calendar: true, year: +monthA.slice(0, 4),
+    label: monthName(monthA), short: monthShort(monthA), partial: monthPartial(monthA)};
+  const d = periodData(dateRange(addDays(lastDay(), -29), lastDay()));
+  return {...d, calendar: false, year: +lastDay().slice(0, 4), label: rangeLabel(d.dates), short: lastDay().slice(0, 4)};
+}
+function periodB(a, yr) {
+  if (a.calendar) {
+    const mo = `${yr}-${monthA.slice(5)}`;
+    return {...periodData(monthDates(mo)), calendar: true, year: yr, label: monthName(mo), short: monthShort(mo)};
+  }
+  const k = a.year - yr, d = periodData(dateRange(shiftYears(a.dates[0], k), shiftYears(a.dates.at(-1), k)));
+  return {...d, calendar: false, year: yr, label: rangeLabel(d.dates), short: String(yr)};
+}
+function compareYears(a) {   // earlier years with data for the same dates, newest first
+  const out = [];
+  for (let y = a.year - 1; y >= +firstDay().slice(0, 4); y--) if (periodB(a, y).rows.length) out.push(y);
+  return out;
+}
+function monthNote(ds) {
+  let s = 'Daily averages from MISO\'s daily market reports, which start January 1, 2023. ' + MEC_DEF;
+  if (ds.some((d) => d.rows.some((r) => r.ms === 1))) s += ' Prices for the last few days are preliminary.';
+  return s;
+}
+
+function drawMonth() {
+  ++drawTok;
+  const el = $('c-mix');
+  if (!state.hist) {
+    $('monthbar').hidden = true;
+    $('mix-title').textContent = PERIODS.month.title;
+    $('mix-sub').textContent = PERIODS.month.sub;
+    $('mix-note').textContent = '';
+    return message(el, state.histErr ? 'Couldn\'t load the history. It will retry in 5 minutes.' : 'Loading the history…', state.histErr);
+  }
+  const months = histMonths();
+  if (monthA && !months.includes(monthA)) monthA = '';
+  const a = periodA(), years = compareYears(a);
+  if (!years.length) monthCmp = false;
+  if (monthCmp && !years.includes(vsYear)) vsYear = years[0];
+  syncMonthBar(months, years);
+  writeHash();
+  const what = monthA ? a.label + (a.partial ? ' so far' : '') : 'past 30 days';
+  if (!monthCmp) {
+    $('mix-title').textContent = monthA ? `Generation by source, ${what}` : PERIODS.month.title;
+    $('mix-sub').textContent = PERIODS.month.sub;
+    if (!a.rows.length) { $('mix-note').textContent = ''; return message(el, `No data for ${a.label}.`); }
+    const info = stackChart(el, a, {span: 'month', dates: a.dates, calendar: a.calendar, onPick: (r) => openDay(r.date),
+      label: `Stacked area chart of MISO generation by source, ${what}, with a line for the marginal energy cost`});
+    $('mix-note').textContent = monthNote([a]) + spikeNote(info);
+    return;
+  }
+  const b = periodB(a, vsYear);
+  $('mix-title').textContent = a.calendar ? `${a.label}${a.partial ? ' so far' : ''} compared with ${b.label}` : `Past 30 days compared with the same dates in ${vsYear}`;
+  $('mix-sub').textContent = 'Daily averages, on the same scales. Point at a chart for exact values; click a day to see it.';
+  if (!a.rows.length) { $('mix-note').textContent = ''; return message(el, `No data for ${a.label}.`); }
+  const mi = drawPair(el, a, b, {
+    heads: [a.label + (a.partial ? ' (so far)' : ''), b.label], names: [a.short, b.short], unit: 'day',
+    chart: (d) => ({span: 'month', dates: d.dates, calendar: d.calendar, onPick: (r) => openDay(r.date),
+      label: `Stacked area chart of MISO generation by source, ${d.label}`}),
+    mecTitle: 'Average marginal energy cost by day, $/MWh', mec: daySlots(a, b),
+  });
+  $('mix-note').textContent = monthNote([a, b]) + (mi ? spikeNote(mi) : '');
+}
+
+function syncMonthBar(months, years) {
+  $('monthbar').hidden = false;
+  const sel = $('mon-a');
+  const opts = [['', 'Past 30 days'], ...months.map((mo) => [mo, monthName(mo) + (monthPartial(mo) ? ' (so far)' : '')])];
+  const sig = opts.map((o) => o.join(':')).join('|');
+  if (sel.dataset.sig !== sig) {
+    sel.replaceChildren(...opts.map(([v, t]) => { const o = el$('option', '', t); o.value = v; return o; }));
+    sel.dataset.sig = sig;
+  }
+  sel.value = monthA;
+  const i = opts.findIndex((o) => o[0] === monthA);
+  $('mon-prev').disabled = i >= opts.length - 1;   // the list runs newest to oldest
+  $('mon-next').disabled = i <= 0;
+  $('mcmp-on').checked = monthCmp;
+  $('mcmp-on').disabled = !years.length;
+  $('mcmp-label').title = years.length ? '' : 'No earlier year to compare with';
+  $('mpick-b').hidden = !monthCmp;
+  $('mon-b').replaceChildren(...years.map((y) => {
+    const o = el$('option', '', monthA ? monthName(`${y}-${monthA.slice(5)}`) : `Same dates in ${y}`);
+    o.value = String(y);
+    return o;
+  }));
+  $('mon-b').value = String(vsYear);
+}
+function setMonth(v) { monthA = v; writeHash(); drawMix(); }
+function stepMonth(d) {
+  const vals = [...$('mon-a').options].map((o) => o.value), i = vals.indexOf(monthA) + d;
+  if (i >= 0 && i < vals.length) setMonth(vals[i]);
+}
+$('mon-a').addEventListener('change', (e) => setMonth(e.target.value));
+$('mon-prev').addEventListener('click', () => stepMonth(1));
+$('mon-next').addEventListener('click', () => stepMonth(-1));
+$('mcmp-on').addEventListener('change', (e) => { monthCmp = e.target.checked; writeHash(); drawMix(); });
+$('mon-b').addEventListener('change', (e) => { vsYear = +e.target.value; writeHash(); drawMix(); });
 
 // ---------- period buttons, day pickers and the address-bar link ----------
 function clampDay(s) {
@@ -640,7 +828,8 @@ function syncDayBar() {
   $('day-b-next').disabled = !dayB || dayB >= mx;
 }
 function writeHash() {
-  const h = period === 'today' ? '' : period === 'day' ? `#day=${dayA}${cmpOn && dayB ? `&vs=${dayB}` : ''}` : `#${period}`;
+  const h = period === 'today' ? '' : period === 'day' ? `#day=${dayA}${cmpOn && dayB ? `&vs=${dayB}` : ''}`
+    : period === 'month' ? `#month${monthA ? '=' + monthA : ''}${monthCmp && vsYear ? '&vs=' + vsYear : ''}` : `#${period}`;
   if (location.hash !== h) history.replaceState(null, '', h || location.pathname + location.search);
 }
 function readHash() {
@@ -650,7 +839,15 @@ function readHash() {
     period = 'day'; dayA = q.get('day');
     cmpOn = ISO.test(q.get('vs') || '');
     if (cmpOn) dayB = q.get('vs');
-  } else period = PERIODS[h] ? h : 'today';
+  } else if (q.has('month')) {
+    period = 'month';
+    monthA = MONTH.test(q.get('month')) ? q.get('month') : '';
+    monthCmp = /^\d{4}$/.test(q.get('vs') || '');
+    if (monthCmp) vsYear = +q.get('vs');
+  } else {
+    period = PERIODS[h] ? h : 'today';
+    if (h === 'month') { monthA = ''; monthCmp = false; }
+  }
   for (const o of document.querySelectorAll('#mix .seg button')) o.setAttribute('aria-pressed', String(o.dataset.p === period));
 }
 function setPeriod(p) {
