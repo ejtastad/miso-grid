@@ -18,13 +18,16 @@ removes rounding noise.
 MISO hours are Eastern Standard Time all year, hour ending 1-24.
 
 Run from the repo root:  python scripts/update_history.py [--days N]
-Fetches only what is missing, so the first run backfills a year and later runs add a day.
+Fetches only what is missing, back to HISTORY_START (MISO's reports in this format begin there), so the
+first run backfills every year and later runs add a day. --days N looks at only the last N days (testing).
 Files are rewritten only when their data changes, so a run with nothing new commits nothing.
 """
-import csv, io, json, statistics, sys, time, urllib.error, urllib.request
-from datetime import datetime, timedelta, timezone
+import csv, io, json, statistics, sys, time, urllib.error, urllib.request, warnings
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import pandas as pd
+
+warnings.filterwarnings("ignore", message="Workbook contains no default style")   # MISO's xlsx files, harmless
 
 BASE = "https://docs.misoenergy.org/marketreports/"
 OUT = Path("docs/data/miso_history.json")
@@ -34,6 +37,7 @@ FUELS = ["Nuclear", "Coal", "Gas", "Other", "Battery", "Wind", "Solar"]   # the 
 GFM = {"Nuclear": ["Nuclear"], "Coal": ["Coal"], "Gas": ["Gas"], "Other": ["Hydro", "Other"],
        "Battery": ["Storage"], "Wind": ["Wind"], "Solar": ["Solar"]}      # MISO's live fuel mix counts hydro as Other
 HOURLY_DAYS = 8
+HISTORY_START = date(2023, 1, 1)
 REFETCH_PRICE_DAYS = 21   # keep looking for final prices this long
 
 
@@ -101,7 +105,7 @@ def mec_for(day):
 
 
 def main():
-    days_back = int(sys.argv[sys.argv.index("--days") + 1]) if "--days" in sys.argv else 366
+    days_back = int(sys.argv[sys.argv.index("--days") + 1]) if "--days" in sys.argv else None
     old = json.loads(OUT.read_text()) if OUT.exists() else {}
     daily = {r[0]: r for r in old.get("daily", [])}
     hours = {}                                 # market date -> {"ms": price status, "h": 24 x [GW per fuel..., mec]}
@@ -117,9 +121,11 @@ def main():
 
     today_est = (datetime.now(timezone.utc) - timedelta(hours=5)).date()
     last = today_est - timedelta(days=1)       # the latest complete market day
-    todo = {today_est - timedelta(days=n) for n in range(days_back, 0, -1)}
+    first = today_est - timedelta(days=days_back) if days_back else HISTORY_START
+    todo = {first + timedelta(days=n) for n in range((last - first).days + 1)}
     todo |= {datetime.strptime(k, "%Y-%m-%d").date() for k in daily if k not in hours}   # hourly backfill
     added = filled = upgraded = 0
+    missing = []
     for day in sorted(todo):
         key = day.isoformat()
         have, hv = daily.get(key), hours.get(key)
@@ -137,7 +143,7 @@ def main():
             continue
         gen = gen_for(day)
         if gen is None:
-            print("  no fuel mix yet for", key)
+            missing.append(key)
             continue
         mec, status = mec_for(day)
         daily[key] = [key] + [round(sum(gen[f]) / 24, 2) for f in FUELS] + \
@@ -148,8 +154,11 @@ def main():
             filled += 1
         else:
             added += 1
-            print(f"  {key}: added (prices {['missing', 'preliminary', 'final'][status]})")
+            if added <= 20 or age < 30:
+                print(f"  {key}: added (prices {['missing', 'preliminary', 'final'][status]})")
         time.sleep(0.2)                        # be gentle with MISO's server
+    if missing:
+        print(f"  no fuel mix from MISO for {len(missing)} days:", ", ".join(missing[:10]) + (" ..." if len(missing) > 10 else ""))
     if not daily:
         sys.exit("No history could be built")
 
