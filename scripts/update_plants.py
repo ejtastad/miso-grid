@@ -1,6 +1,6 @@
 """Download EIA's latest EIA-860M generator inventory and write each grid's plant data for the website map.
 
-Output: docs/data/<grid>_plants.json for every grid in GRIDS (miso, nyiso, isone, pjm)
+Output: docs/data/<grid>_plants.json for every grid in GRIDS (miso, nyiso, isone, pjm, spp, ercot, caiso)
   {"as_of": "...", "source": url, "updated": iso, "fuels": [...], "gw": {fuel: GW},
    "plants": [[lon, lat, mw, fuel_index, name, state], ...]}
 Run from the repo root:  python scripts/update_plants.py
@@ -11,7 +11,7 @@ from pathlib import Path
 import pandas as pd
 
 PAGE = "https://www.eia.gov/electricity/data/eia860m/"
-GRIDS = {"miso": "MISO", "nyiso": "NYIS", "isone": "ISNE", "pjm": "PJM"}   # grid -> EIA balancing authority code
+GRIDS = {"miso": "MISO", "nyiso": "NYIS", "isone": "ISNE", "pjm": "PJM", "spp": "SWPP", "ercot": "ERCO", "caiso": "CISO"}   # grid -> EIA balancing authority code
 OUT = {k: Path(f"docs/data/{k}_plants.json") for k in GRIDS}
 UA = {"User-Agent": "miso-grid-map-updater/1.0 (+https://github.com/ejtastad/miso-grid)"}   # EIA refuses browser-like strings (403)
 FUELS = ["Coal", "Natural gas", "Nuclear", "Wind", "Solar", "Hydro", "Storage", "Oil, biomass & other"]

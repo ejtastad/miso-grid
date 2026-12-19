@@ -65,6 +65,8 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
       <option value="miso">MISO: Midwest and South</option>
       <option value="nyiso">NYISO: New York</option>
       <option value="isone">ISO-NE: New England</option>
+      <option value="ercot">ERCOT: Texas</option>
+      <option value="caiso">CAISO: California</option>
     </select>
   </label>
   <h1 id="h1">MISO grid right now</h1>
@@ -83,7 +85,7 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
   <div class="tile"><p class="k">Demand now</p><p class="v" id="t-demand">&mdash;</p><p class="s" id="t-peak">&nbsp;</p></div>
   <div class="tile"><p class="k" id="t-wsk">Wind + solar share</p><p class="v" id="t-ws">&mdash;</p><p class="s">of generation, latest 5 minutes</p></div>
   <div class="tile"><p class="k">Carbon-free share</p><p class="v" id="t-cf">&mdash;</p><p class="s" id="t-cfs">wind, solar and nuclear</p></div>
-  <div class="tile"><p class="k">Marginal energy cost</p><p class="v" id="t-mec">&mdash;</p><p class="s">$ per MWh, real-time</p></div>
+  <div class="tile"><p class="k" id="t-meck">Marginal energy cost</p><p class="v" id="t-mec">&mdash;</p><p class="s">$ per MWh, real-time</p></div>
   <div class="tile" id="t-flowtile"><p class="k" id="t-flowk">Net imports</p><p class="v" id="t-flow">&mdash;</p><p class="s" id="t-flows">scheduled, from neighbors</p></div>
 </section>
 
@@ -249,6 +251,15 @@ const GRIDS = {
     region: 'the six New England states',
     note: 'ISO-NE\'s solar is grid-connected solar only; rooftop solar shows up as lower demand. New England also imports a large share of its power, not shown here.',
     source: 'ISO New England\'s public real-time data (<a href="https://www.iso-ne.com/isoexpress/">ISO Express</a>): fuel mix, system load and forecast, and five-minute real-time prices'},
+  ercot: {name: 'ERCOT', tz: 'America/Chicago', tzName: 'Central', hubWord: 'trading hub',
+    region: 'most of Texas', mecName: 'Hub average price',
+    mecDef: 'The line is ERCOT\'s real-time hub average price, every 15 minutes; ERCOT\'s prices aren\'t split into energy, losses and congestion.',
+    note: 'Solar is grid-scale only.',
+    source: 'ERCOT\'s public dashboards (<a href="https://www.ercot.com/gridmktinfo/dashboards">ercot.com</a>): fuel mix, supply and demand, wind and solar forecasts, and real-time settlement point prices'},
+  caiso: {name: 'CAISO', tz: 'America/Los_Angeles', tzName: 'Pacific', hubWord: 'trading hub',
+    region: 'most of California',
+    note: 'Solar is grid-scale only; California\'s large rooftop solar shows up as lower demand. California imports much of its power, not shown here.',
+    source: 'CAISO\'s public data (<a href="https://www.caiso.com/todays-outlook">Today\'s Outlook</a> and <a href="https://oasis.caiso.com/">OASIS</a>): fuel mix, demand and forecast, and five-minute real-time hub prices'},
 };
 let GRID = GRIDS[window.__grid] && (window.__grid === 'miso' || PROXY) ? window.__grid : 'miso';
 const G = () => GRIDS[GRID];
@@ -331,7 +342,8 @@ const PERIODS = {
   month: {title: 'Generation by source, past 30 days', sub: 'Daily averages. Point at a day for exact values; click it to see that day.'},
   year: {title: 'Generation by source, past 12 months', sub: 'Daily averages. Point at a day for exact values; click it to see that day.'},
 };
-const MEC_DEF_ = () => `Marginal energy cost is the price of one more megawatt-hour of energy anywhere in ${G().name}, before transmission losses and congestion.`;
+const MEC_DEF_ = () => G().mecDef || `Marginal energy cost is the price of one more megawatt-hour of energy anywhere in ${G().name}, before transmission losses and congestion.`;
+const mecName = () => G().mecName || 'Marginal energy cost';
 
 // MISO's market day runs midnight to midnight Eastern Standard Time; dates are 'YYYY-MM-DD' strings
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -498,7 +510,7 @@ function stackChart(el, data, o = {}) {
       const q = mec.length ? mec[d3.bisectCenter(mecTimes, +r.t)] : null;
       const price = q && Math.abs(q.t - r.t) <= (kind === 'live' ? 450000 : 1000) ? q.v : null;
       const pdiv = tip.append('div');
-      pdiv.append('b').text(`${kind === 'day' ? 'Avg. marginal' : 'Marginal'} energy cost: ${price === null ? '—' : usd(price) + '/MWh'}`);
+      pdiv.append('b').text(`${kind === 'day' ? 'Avg. marginal energy cost' : mecName()}: ${price === null ? '—' : usd(price) + '/MWh'}`);
       if (price !== null && r.ms === 1) pdiv.append('span').text(' (preliminary)');
       for (const k of [...GEN].reverse()) tip.append('div').text(`${fuelName(k)}: ${r[k].toFixed(1)} GW (${Math.round(r[k] / tot * 100)}%)`);
       if (o.onPick && lastPointer === 'mouse') tip.append('div').style('color', 'var(--mute)').text('Click to see this day');
@@ -534,9 +546,9 @@ function drawMix() {
     label: `Stacked area chart of ${G().name} generation by source, ${PERIODS[period].title.replace('Generation by source', '').replace(/^, /, '').trim()}, with a line for the marginal energy cost`,
   });
   let note = MEC_DEF_() + ' ';
-  if (data.kind === 'live') note += 'Real-time prices every 5 minutes.' + (G().note ? ' ' + G().note : '');
+  if (data.kind === 'live') note += (G().mecDef ? '' : 'Real-time prices every 5 minutes.') + (G().note ? ' ' + G().note : '');
   else note += `${data.kind === 'hour' ? 'Hourly' : 'Daily average'} real-time prices; prices for the last few days are preliminary. Week, month and year come from MISO's daily market reports and end yesterday.`;
-  if (!data.mec.length && data.kind === 'live') note = state.mecErr || GRID !== 'miso' ? `Couldn't load today's marginal energy cost from ${G().name}. It will retry in 5 minutes.` : 'Loading today\'s marginal energy cost…';
+  if (!data.mec.length && data.kind === 'live') note = state.mecErr || GRID !== 'miso' ? `Couldn't load today's ${mecName().toLowerCase()} from ${G().name}. It will retry in 5 minutes.` : 'Loading today\'s marginal energy cost…';
   $('mix-note').textContent = note + spikeNote(info);
 }
 
@@ -1193,6 +1205,8 @@ async function loadProxy() {
 }
 function buildLegend() {
   const ul = $('mix-legend'), mec = ul.firstElementChild;
+  mec.replaceChildren(el$('i', 'mecl'), `${mecName()}, $/MWh (right axis)`);
+  $('t-meck').textContent = mecName();
   ul.replaceChildren(mec);
   for (const k of [...GEN].reverse()) {
     const li = el$('li'), i = el$('i'); i.style.background = COL[k] || 'var(--oth)';

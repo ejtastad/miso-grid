@@ -1,13 +1,14 @@
 # Grid proxy (Cloudflare Worker)
 
-Serves the live page's data for grids whose sites a browser page can't read directly (NYISO, ISO-NE),
+Serves the live page's data for grids whose sites a browser page can't read directly (NYISO, ISO-NE,
+ERCOT, CAISO),
 plus MISO's price line for today (so the page doesn't need MISO's 9 MB whole-day file).
 
-- Every 5 minutes two cron runs fetch the operators' public data, cut it down to what the page draws
+- Every 5 minutes three cron runs fetch the operators' public data, cut it down to what the page draws
   (about 12 KB per grid) and store it in Workers KV. Page requests only read KV.
-- `GET /live/<grid>` (grid = nyiso, isone, miso) returns that grid; `GET /status` shows when each
+- `GET /live/<grid>` (grid = nyiso, isone, ercot, caiso, miso; SPP is written but not scheduled) returns that grid; `GET /status` shows when each
   grid last refreshed and the last error. Read-only, no secrets, no visitor data.
-- Fits the free plan: 10 ms CPU per run (grids split over two schedules), 576 of 1,000 KV writes a day.
+- Fits the free plan: 10 ms CPU per run (grids split over three schedules), 864 of 1,000 KV writes a day.
 
 ## Deploy (once)
 

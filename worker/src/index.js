@@ -4,7 +4,7 @@
 // small shape the page draws, and stores it in KV. Page requests only read KV: GET /live/<grid>.
 // Free-plan limits shape this: 10 ms of CPU per cron run, so the grids are split over two schedules
 // (GROUPS, keyed by the cron string in wrangler.toml), and 1,000 KV writes a day, so each group is one
-// value (2 x 288 = 576 writes a day, room for one more group).
+// value (3 x 288 = 864 writes a day). More grids in an existing group cost no extra writes.
 //
 // Why a proxy: NYISO and ISO-NE don't send CORS headers, so a browser page can't read them directly,
 // and MISO's only source for today's 5-minute prices is a 9 MB file. Here MISO's price line is built up
@@ -18,8 +18,11 @@
 
 const UA = {'User-Agent': 'Mozilla/5.0 (compatible; miso-grid page proxy; github.com/ejtastad/miso-grid)'};
 // cron schedule (must match wrangler.toml) -> grids fetched and stored together under one KV key
-const GROUPS = {'2-59/5 * * * *': ['nyiso'], '3-59/5 * * * *': ['isone', 'miso']};
+// spp is written but not scheduled: portal.spp.org doesn't answer Cloudflare Workers (every request timed out
+// on 2026-12-19, while the same requests work from elsewhere)
+const GROUPS = {'2-59/5 * * * *': ['nyiso'], '3-59/5 * * * *': ['isone', 'miso'], '4-59/5 * * * *': ['caiso', 'ercot']};
 const keyOf = (grid) => 'live:' + Object.values(GROUPS).findIndex((gs) => gs.includes(grid));
+const SCHEDULED = new Set(Object.values(GROUPS).flat());
 const DAY = 86400000;
 
 // ---------- time helpers ----------
@@ -172,7 +175,206 @@ async function miso(now, prev) {
   return {mec};
 }
 
-const SOURCES = {miso, nyiso, isone};
+// ---------- any time zone: local wall time <-> UTC ----------
+function zone(tz) {
+  const f = new Intl.DateTimeFormat('en-US', {timeZone: tz, hour: 'numeric', hourCycle: 'h23'}), cache = new Map();
+  const offset = (utcMs) => {   // hours behind UTC at this instant
+    const k = Math.floor(utcMs / 3600000);
+    let o = cache.get(k);
+    if (o === undefined) { o = ((new Date(k * 3600000).getUTCHours() - +f.format(new Date(k * 3600000))) % 24 + 24) % 24; cache.set(k, o); }
+    return o;
+  };
+  return {
+    wall: (utcMs) => new Date(utcMs - offset(utcMs) * 3600000).toISOString(),   // local time as "YYYY-MM-DDTHH:MM..."
+    date: (utcMs) => new Date(utcMs - offset(utcMs) * 3600000).toISOString().slice(0, 10),
+    // local Y-M-D h:m -> UTC ms (the offset is read a few hours later, so it is right except in the DST hour)
+    utc: (y, mo, d, h, mi) => { const naive = Date.UTC(y, mo - 1, d, h, mi); return naive + offset(naive + 8 * 3600000) * 3600000; },
+  };
+}
+const PT = zone('America/Los_Angeles'), CT = zone('America/Chicago');
+const isoOff = (s) => Date.parse(s.replace(' ', 'T').replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));   // "2026-12-19 10:05:00-0600"
+// merge new [t, ...] rows into kept ones (same t replaced), keep the local day of `now`, sorted
+function mergeDay(old, add, now, z) {
+  const by = new Map((old || []).map((r) => [r[0], r]));
+  for (const r of add) by.set(r[0], r);
+  const today = z.date(now);
+  return [...by.values()].filter((r) => z.date(r[0]) === today).sort((a, b) => a[0] - b[0]);
+}
+const gw = (v) => r1(Math.max(0, +v || 0) / 1000);
+// hourly averages of [t, v] points (time = start of the hour)
+function hourly(pts) {
+  const by = new Map();
+  for (const [t, v] of pts) { if (v === null || v === undefined || !isFinite(v)) continue; const h = Math.floor(t / 3600000) * 3600000; const a = by.get(h) || [0, 0]; a[0] += +v; a[1]++; by.set(h, a); }
+  return new Map([...by].map(([h, [sum, n]]) => [h, sum / n]));
+}
+
+// ---------- CAISO (caiso.com "Today's Outlook" CSVs + OASIS prices) ----------
+const CA_FUEL = {Solar: 'Solar', Wind: 'Wind', Geothermal: 'Other', Biomass: 'Other', Biogas: 'Other', 'Small hydro': 'Hydro',
+  'Large Hydro': 'Hydro', Coal: 'Coal', Nuclear: 'Nuclear', 'Natural Gas': 'Gas', Batteries: 'Battery', Other: 'Other'};
+const CA_FUELS = ['Nuclear', 'Coal', 'Gas', 'Hydro', 'Other', 'Battery', 'Wind', 'Solar'];
+const CA_HUBS = {'TH_NP15_GEN-APND': 'NP15 (north)', 'TH_SP15_GEN-APND': 'SP15 (south)', 'TH_ZP26_GEN-APND': 'ZP26 (central)'};
+// the one CSV inside an OASIS zip (deflate)
+async function unzip1(buf) {
+  const v = new DataView(buf);
+  if (v.getUint32(0, true) !== 0x04034b50) throw new Error('not a zip');
+  const method = v.getUint16(8, true), nameLen = v.getUint16(26, true), extraLen = v.getUint16(28, true);
+  let size = v.getUint32(18, true);
+  const start = 30 + nameLen + extraLen;
+  if (!size) {   // sizes in the data descriptor: read them from the central directory
+    for (let i = buf.byteLength - 22; i >= 0; i--) if (v.getUint32(i, true) === 0x02014b50) { size = v.getUint32(i + 20, true); break; }
+  }
+  const data = new Uint8Array(buf, start, size);
+  if (method === 0) return new TextDecoder().decode(data);
+  const out = new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')));
+  return out.text();
+}
+async function caiso(now, prev) {
+  const day = PT.date(now), [y, mo, d] = day.split('-').map(Number);
+  const loc = (hhmm) => { const [h, mi] = hhmm.split(':').map(Number); return PT.utc(y, mo, d, h, mi); };
+  const g = (t) => t.replaceAll('\r', '').trim().split('\n').map((l) => l.split(','));
+  const oasisT = (ms) => new Date(ms).toISOString().slice(0, 16).replaceAll('-', '') + '-0000';   // 20261219T08:00-0000
+  const start = PT.utc(y, mo, d, 0, 0), end = Math.ceil((now + 3600000) / 3600000) * 3600000;
+  const q = new URLSearchParams({queryname: 'PRC_INTVL_LMP', market_run_id: 'RTM', node: Object.keys(CA_HUBS).join(','),
+    startdatetime: oasisT(start), enddatetime: oasisT(end), version: '1', resultformat: '6'});
+  const [fs, dm, zip] = await Promise.all([text('https://www.caiso.com/outlook/current/fuelsource.csv'), text('https://www.caiso.com/outlook/current/demand.csv'),
+    // OASIS allows about one request per 5 seconds; if it refuses, keep the last prices rather than lose the grid
+    fetch('https://oasis.caiso.com/oasisapi/SingleZip?' + q, {headers: UA}).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null)]);
+
+  const [fh, ...frows] = g(fs);
+  let imp = null;
+  const mix = [];
+  for (const r of frows) {
+    if (!r[0] || r.length < fh.length) continue;
+    const v = Object.fromEntries(CA_FUELS.map((k) => [k, 0]));
+    let blank = true;
+    fh.forEach((name, i) => { if (CA_FUEL[name] && r[i] !== '') { blank = false; v[CA_FUEL[name]] += Math.max(0, +r[i] || 0); } });
+    if (blank) continue;
+    const t = loc(r[0]);
+    if (t > now) continue;
+    mix.push([t, ...CA_FUELS.map((k) => r1(v[k] / 1000))]);
+    const ii = fh.indexOf('Imports'); if (ii >= 0 && r[ii] !== '') imp = +r[ii];
+  }
+  const [dh, ...drows] = g(dm), iDA = dh.indexOf('Day ahead forecast'), iCur = dh.indexOf('Current demand');
+  const act = [], fc = [];
+  drows.forEach((r, n) => {
+    if (!r[0]) return;
+    const t = n === drows.length - 1 && r[0] === '00:00' ? loc('00:00') + 86400000 : loc(r[0]);
+    if (r[iCur]) act.push([t, +r[iCur]]);
+    if (r[iDA]) fc.push([t, +r[iDA]]);
+  });
+  const fch = hourly(fc);
+  const load = [...act.map(([t, v]) => [t, r1(v / 1000), null]), ...[...fch].map(([t, v]) => [t, null, r1(v / 1000)])].sort((a, b) => a[0] - b[0]);
+
+  const pc = zip ? g(await unzip1(zip).catch(() => '')) : [[]], ph = pc[0], ix = (n) => ph.indexOf(n);
+  const iS = ix('INTERVALSTARTTIME_GMT'), iN = ix('NODE'), iTy = ix('LMP_TYPE'), iV = ix('MW');
+  const mecBy = new Map(), last = new Map();
+  for (const r of pc.slice(1)) {
+    const t = Date.parse(r[iS]);
+    if (r[iTy] === 'MCE') { if (!mecBy.has(t)) mecBy.set(t, +r[iV]); }
+    else if (r[iTy] === 'LMP') { const o = last.get(r[iN]); if (!o || t > o[0]) last.set(r[iN], [t, +r[iV]]); }
+  }
+  let mec = [...mecBy].sort((a, b) => a[0] - b[0]).map(([t, v]) => [t, r2(v)]);
+  let hubs = [...last].map(([n, [, v]]) => [CA_HUBS[n] || n, r2(v)]).sort((a, b) => b[1] - a[1]);
+  if (!mec.length && prev) ({mec, hubs} = prev);
+  return {fuels: CA_FUELS, mix, load, ws: null, hubs, mec,
+    snap: {demand: act.length ? act.at(-1)[1] : undefined, peak: fc.length ? Math.max(...fc.filter(([t]) => PT.date(t) === day).map((q) => q[1])) : undefined,
+      mec: mec.length ? mec.at(-1)[1] : undefined, flow: imp === null ? undefined : -imp}};
+}
+
+// ---------- ERCOT (ercot.com dashboards + real-time settlement point prices page) ----------
+const ER_FUEL = {'Coal and Lignite': 'Coal', Hydro: 'Hydro', Nuclear: 'Nuclear', Other: 'Other', 'Power Storage': 'Battery',
+  Solar: 'Solar', Wind: 'Wind', 'Natural Gas': 'Gas'};
+const ER_FUELS = ['Nuclear', 'Coal', 'Gas', 'Hydro', 'Other', 'Battery', 'Wind', 'Solar'];
+const ER_HUBS = {hbHouston: 'Houston', hbNorth: 'North', hbPan: 'Panhandle', hbSouth: 'South', hbWest: 'West'};
+async function ercot(now, prev) {
+  const base = 'https://www.ercot.com/api/1/services/read/dashboards/';
+  const [fm, sd, ws, spp] = await Promise.all([text(base + 'fuel-mix.json').then(JSON.parse), text(base + 'supply-demand.json').then(JSON.parse),
+    text(base + 'combine-wind-solar.json').then(JSON.parse), text(base + 'system-wide-prices.json').then(JSON.parse).catch(() => null)]);
+  const day = CT.date(now);
+  const mix = Object.entries((fm.data || {})[day] || {}).map(([ts, f]) => {
+    const v = Object.fromEntries(ER_FUELS.map((k) => [k, 0]));
+    for (const [name, o] of Object.entries(f)) if (ER_FUEL[name]) v[ER_FUEL[name]] += Math.max(0, +o.gen || 0);
+    return [isoOff(ts), ...ER_FUELS.map((k) => r1(v[k] / 1000))];
+  }).filter((r) => !isNaN(r[0])).sort((a, b) => a[0] - b[0]);
+
+  const rows = (sd.data || []).map((r) => [isoOff(r.timestamp), +r.demand, !!r.forecast]).filter(([t, v]) => !isNaN(t) && v > 0 && CT.date(t) === day);
+  const act = rows.filter((r) => !r[2]), fc = rows.filter((r) => r[2]);
+  const load = [...act.map(([t, v]) => [t, r1(v / 1000), null]), ...fc.map(([t, v]) => [t, null, r1(v / 1000)])].sort((a, b) => a[0] - b[0]);
+
+  const wsRows = [ws.currentDay, ws.nextDay].flatMap((d) => Object.values((d && d.data) || {}))
+    .map((r) => [+r.epoch - 3600000, r.actualWind, r.stwpf, r.actualSolar, r.stppf].map((v, i) => (i && (v === null || v === undefined) ? null : i ? r1(Math.max(0, +v) / 1000) : v)))
+    .filter((r) => isFinite(r[0])).sort((a, b) => a[0] - b[0]);
+
+  // real-time settlement point prices, every 15 minutes (interval = end of the interval, epoch ms)
+  const rt = (spp && spp.rtSppData) || [];
+  let pts = rt.map((r) => [+r.interval - 15 * 60000, r2(+r.hbHubAvg)]).filter(([t, v]) => isFinite(t) && isFinite(v) && CT.date(t) === day);
+  const lastRow = rt.at(-1);
+  let hubs = lastRow ? Object.entries(ER_HUBS).map(([k, n]) => [n, r2(+lastRow[k])]).filter((h) => isFinite(h[1])).sort((a, b) => b[1] - a[1]) : [];
+  if (!pts.length && prev) ({mec: pts, hubs} = prev);   // keep the last prices if the feed failed
+  const fcToday = fc.map((q) => q[1]);
+  return {fuels: ER_FUELS, mix, load, ws: wsRows, hubs, mec: pts.sort((a, b) => a[0] - b[0]),
+    snap: {demand: act.length ? act.at(-1)[1] : undefined, peak: fcToday.length ? Math.max(...fcToday, ...act.map((q) => q[1])) : undefined,
+      mec: pts.length ? pts.at(-1)[1] : undefined}};
+}
+
+// ---------- SPP (portal.spp.org charts + 5-minute LMP files); its mix chart covers only 2 hours, so the day is built up run by run ----------
+const SP_FUEL = {Coal: 'Coal', 'Diesel Fuel Oil': 'Oil', Hydro: 'Hydro', 'Natural Gas': 'Gas', Nuclear: 'Nuclear', Solar: 'Solar',
+  'Waste Disposal Services': 'Other', Wind: 'Wind', 'Waste Heat': 'Other', 'Energy Storage': 'Battery', Other: 'Other'};
+const SP_FUELS = ['Nuclear', 'Coal', 'Oil', 'Gas', 'Hydro', 'Other', 'Battery', 'Wind', 'Solar'];
+async function spp(now, prev) {
+  const chart = (name) => text(`https://portal.spp.org/chart-api/${name}/asChart`).then((t) => JSON.parse(t).response);
+  // newest 5-minute LMP file: named by interval ending, Central time; try the last few in case it isn't posted yet
+  const lmpFile = async () => {
+    for (let back = 1; back <= 3; back++) {
+      const w = CT.wall(Math.floor(now / 300000) * 300000 - back * 300000), d = w.slice(0, 10);
+      const f = `RTBM-LMP-SL-${d.replaceAll('-', '')}${w.slice(11, 16).replace(':', '')}.csv`;
+      const r = await fetch(`https://portal.spp.org/file-browser-api/download/rtbm-lmp-by-location?path=${encodeURIComponent(`/${d.slice(0, 4)}/${d.slice(5, 7)}/By_Interval/${d.slice(8, 10)}/${f}`)}`, {headers: UA});
+      if (r.ok) return r.text();
+    }
+    return null;
+  };
+  // any part may fail on its own (SPP's portal sometimes times out); keep the last good data for that part
+  const [gm, lf, lmp] = (await Promise.allSettled([chart('gen-mix'), chart('load-forecast'), lmpFile()])).map((r) => (r.status === 'fulfilled' ? r.value : null));
+  if (!gm && !lf && !lmp) throw new Error('SPP portal unreachable');
+
+  const add = !gm ? [] : gm.labels.map((lab, i) => {
+    const v = Object.fromEntries(SP_FUELS.map((k) => [k, 0]));
+    for (const ds of gm.datasets) if (SP_FUEL[ds.label]) v[SP_FUEL[ds.label]] += Math.max(0, +ds.data[i] || 0);
+    return [Date.parse(lab), ...SP_FUELS.map((k) => r1(v[k] / 1000))];
+  }).filter((r) => !isNaN(r[0]) && r.slice(1).some((x) => x > 0));
+  const mix = mergeDay(prev && prev.mix, add, now, CT);
+
+  const day = CT.date(now), L = lf ? lf.labels.map(Date.parse) : [], ser = (name) => (lf.datasets.find((d) => d.label === name) || {data: []}).data;
+  const inDay = (t) => CT.date(t) === day, inWs = (t) => t >= CT.utc(+day.slice(0, 4), +day.slice(5, 7), +day.slice(8, 10), 0, 0) && t < now + 30 * 3600000;
+  const pairs = (name, keep) => L.map((t, i) => [t, ser(name)[i]]).filter(([t, v]) => v !== null && v !== undefined && keep(t));
+  const act = pairs('Actual Load', inDay), fc = hourly(pairs('Mid-Term Load Forecast', inDay));
+  const load = [...act.map(([t, v]) => [t, r1(v / 1000), null]), ...[...fc].map(([t, v]) => [t, null, r1(v / 1000)])].sort((a, b) => a[0] - b[0]);
+  const ha = (n) => hourly(pairs(n, inWs));
+  const wa = ha('Actual Wind'), wf = ha('Mid-Term Wind Forecast'), sa = ha('Actual Solar'), sf = ha('Mid-Term Solar Forecast');
+  const hours = [...new Set([...wa.keys(), ...wf.keys(), ...sa.keys(), ...sf.keys()])].sort((a, b) => a - b);
+  const g1 = (m, h) => (m.has(h) ? gw(m.get(h)) : null);
+  const ws = hours.map((h) => [h, g1(wa, h), g1(wf, h), g1(sa, h), g1(sf, h)]);
+
+  let mec = (prev && prev.mec) || [], hubs = (prev && prev.hubs) || [];
+  if (lmp) {
+    const lines = lmp.split('\n'), head = lines[0].replace('\r', '').split(','), ix = (n) => head.indexOf(n);
+    const hubRows = lines.filter((l) => l.includes('_HUB,')).map((l) => l.replace('\r', '').split(','));
+    const north = hubRows.find((r) => r[ix('Settlement Location')] === 'SPPNORTH_HUB');
+    if (north) {
+      const t = Date.parse(north[ix('GMTIntervalEnd')].replace(/(\d{2})\/(\d{2})\/(\d{4}) /, '$3-$1-$2T') + 'Z') - 300000;
+      mec = mergeDay(mec, [[t, r2(+north[ix('MEC')])]], now, CT);
+    }
+    const nice = {SPPNORTH_HUB: 'North hub', SPPSOUTH_HUB: 'South hub'};
+    const got = hubRows.filter((r) => nice[r[ix('Settlement Location')]]).map((r) => [nice[r[ix('Settlement Location')]], r2(+r[ix('LMP')])]);
+    if (got.length) hubs = got.sort((a, b) => b[1] - a[1]);
+  }
+  const fcv = [...fc.values()];
+  if (!lf && prev) return {...prev, fuels: SP_FUELS, mix, hubs, mec, snap: {...prev.snap, mec: mec.length ? mec.at(-1)[1] : undefined}};
+  return {fuels: SP_FUELS, mix, load, ws, hubs, mec,
+    snap: {demand: act.length ? act.at(-1)[1] : undefined, peak: fcv.length ? Math.max(...fcv) : undefined, mec: mec.length ? mec.at(-1)[1] : undefined}};
+}
+
+const SOURCES = {miso, nyiso, isone, caiso, ercot, spp};
 
 async function refresh(env, names) {
   const now = Date.now(), key = keyOf(names[0]);
@@ -208,7 +410,7 @@ export default {
       return reply(all.map((a, i) => a ? {at: a.at, errors: a.errors, grids: Object.fromEntries(Object.entries(a.grids).map(([g, v]) => [g, v.at]))} : {group: i, data: null}),
         200, {'Cache-Control': 'no-store'});
     }
-    if (!m || !SOURCES[m[1]]) return reply({error: 'not found; use /live/<grid>, grid = ' + Object.keys(SOURCES).join(', ')}, 404);
+    if (!m || !SCHEDULED.has(m[1])) return reply({error: 'not found; use /live/<grid>, grid = ' + [...SCHEDULED].join(', ')}, 404);
     const all = await env.GRID.get(keyOf(m[1]), 'json');
     const g = all && all.grids[m[1]];
     if (!g) return reply({error: 'no data yet'}, 503, {'Cache-Control': 'no-store'});

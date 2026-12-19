@@ -54,7 +54,7 @@ Energy-transition charts and a live MISO grid page.
   - The address bar keeps the view: #day=YYYY-MM-DD&vs=YYYY-MM-DD, #month=YYYY-MM&vs=YYYY,
     #month&vs=YYYY (past 30 days), #week, #month, #year.
 
-### Other grids: NYISO, ISO-NE (worker/, Cloudflare Worker "grid-proxy")
+### Other grids: NYISO, ISO-NE, ERCOT, CAISO (worker/, Cloudflare Worker "grid-proxy")
 - The grid picker in the header (hidden until a proxy URL is set) switches the whole page; #grid=nyiso /
   #grid=isone in the address. MISO is still read straight from MISO's API; the other grids come from the
   proxy's /live/<grid> in one request. Other grids show Today only (no history yet), Eastern time, and
@@ -67,12 +67,26 @@ Energy-transition charts and a live MISO grid page.
   Energy column is the MEC) and fiveminlmplist (zone prices). ISO-NE's newest fuel-mix row can lack
   NetImports. MISO: the proxy appends one point per run from .../ExPost/Current; the page uses it only if
   it covers the whole day so far, else falls back to the Rolling file.
-- Free-plan limits drive the design: 10 ms CPU per cron run (NYISO alone ~3 ms warm, so two schedules,
-  GROUPS in src/index.js must match crons in wrangler.toml) and 1,000 KV writes a day (one value per
-  group: 576/day). Local runner without wrangler: node worker/dev/local.mjs 8787, page with
+- SPP: portal.spp.org/chart-api/{gen-mix,load-forecast}/asChart (mix covers only 2 hours, so the Worker
+  merges each run into the day, mergeDay) and the 5-minute file rtbm-lmp-by-location .../By_Interval/DD/
+  RTBM-LMP-SL-YYYYMMDDHHMM.csv (interval ending, Central; hubs SPPNORTH_HUB / SPPSOUTH_HUB, MEC column).
+  SPP is NOT scheduled and not in the page: portal.spp.org timed out on every request from the Worker
+  (works from the Mac). Its charts send CORS *, so a browser could read them, but the mix covers only 2
+  hours and the price files have no CORS.
+  ERCOT: www.ercot.com/api/1/services/read/dashboards/{fuel-mix,supply-demand,combine-wind-solar}.json and
+  .../dashboards/system-wide-prices.json (rtSppData: 15-minute hub prices; real_time_spp.html answers 403 to
+  the Worker; no energy component, so the line is hbHubAvg, labelled "Hub average price" via GRIDS.ercot.mecName/mecDef). CAISO: caiso.com/outlook/
+  current/{fuelsource,demand}.csv (Pacific wall time) and OASIS PRC_INTVL_LMP (zip; MCE = energy
+  component; OASIS answers 429 if asked more than about once per 5 s, so a failure keeps the last prices).
+- Free-plan limits drive the design: 10 ms CPU per cron run and 1,000 KV writes a day, one value per
+  group, so 3 groups = 864 writes/day; GROUPS in src/index.js must match crons in wrangler.toml. A new
+  grid goes into an existing group (no extra writes) if the CPU fits: nyiso | isone+miso | caiso+ercot.
+  Measured on Cloudflare (wrangler tail): 4-11 ms per run, 25+ ms on the first run after a deploy; all
+  finished "ok", so the 10 ms limit isn't enforced run by run. New cron schedules took ~10 minutes to start. Local runner without wrangler: node worker/dev/local.mjs 8787, page with
   ?proxy=http://127.0.0.1:8787 (honoured only on localhost). Deploy steps in worker/README.md.
-- PJM (needs a free Data Miner API key, kept as a Worker secret) and history for the other grids are not
-  built yet.
+- Not built yet: PJM (needs a free Data Miner API key, kept as a Worker secret), history for the other
+  grids, and the regions without a market operator (Southeast, Northwest, Southwest: only EIA-930, hourly,
+  several hours behind, no prices; EIA's API needs a free key and blocks scripted requests from this Mac).
 
 ### Daily history update (GitHub Actions)
 - .github/workflows/update-history.yml runs daily 12:41 UTC (and on demand). It runs

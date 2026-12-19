@@ -5,8 +5,8 @@ compatibility_date = "2026-12-01"
 workers_dev = true
 
 [triggers]
-# must match GROUPS in src/index.js: NYISO at minute 2, 7, ...; ISO-NE and MISO at 3, 8, ...
-crons = ["2-59/5 * * * *", "3-59/5 * * * *"]
+# must match GROUPS in src/index.js: NYISO at minute 2, 7, ...; ISO-NE + MISO at 3, 8, ...; CAISO + ERCOT at 4, 9, ...
+crons = ["2-59/5 * * * *", "3-59/5 * * * *", "4-59/5 * * * *"]
 
 [[kv_namespaces]]
 binding = "GRID"
