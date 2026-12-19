@@ -74,6 +74,28 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
 .chart .mec-halo{fill:none;stroke:var(--panel);stroke-width:5.5;stroke-linejoin:round;stroke-linecap:round;opacity:.92}
 .chart .mec-line{fill:none;stroke:var(--ink);stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round}
 .chart .mec-axis text{fill:var(--ink)}
+[hidden]{display:none!important}
+.daybar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:4px 0 12px}
+.dpick{display:inline-flex;align-items:center;gap:4px}
+.dpick input{font:inherit;font-size:14px;min-height:36px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);color-scheme:light dark}
+.dpick input:focus-visible,.cmp input:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
+.step{min-width:36px;padding:4px 0;font-size:17px;line-height:1}
+.step:disabled{opacity:.35;cursor:default}
+.cmp{display:inline-flex;align-items:center;gap:7px;font-size:14px;cursor:pointer}
+.cmp input{width:17px;height:17px;margin:0;accent-color:var(--ink)}
+.quick{display:inline-flex;flex-wrap:wrap;gap:6px}
+.quick button{font-size:13px;min-height:32px;padding:4px 10px;color:var(--mute)}
+.cmpgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:14px 22px}
+.cmpbox h3{margin:0 0 4px;font-size:15px;font-weight:500;color:var(--ink)}
+.cmpbox{margin-top:12px}
+.cmpgrid .cmpbox{margin-top:0}
+.cmptable{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums;margin-top:4px}
+.cmptable th,.cmptable td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.cmptable th:first-child,.cmptable td:first-child{text-align:left;white-space:normal}
+.cmptable thead th{color:var(--mute);font-weight:500;font-size:13px}
+.cmptable tbody th{font-weight:400;color:var(--ink)}
+.tablewrap{overflow-x:auto}
+@media (max-width:480px){.cmptable{font-size:12.5px}.cmptable th,.cmptable td{padding:5px 3px;white-space:normal}.cmptable thead th{font-size:12px}}
 </style>
 <section class="card" id="mix">
   <div class="cardhead">
@@ -82,7 +104,23 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
       <p class="sub" id="mix-sub">Every 5 minutes, Central time. Point at the chart for exact values.</p>
     </div>
     <div class="seg" role="group" aria-label="Time period">
-      <button type="button" data-p="today" aria-pressed="true">Today</button><button type="button" data-p="week" aria-pressed="false">Week</button><button type="button" data-p="month" aria-pressed="false">Month</button><button type="button" data-p="year" aria-pressed="false">Year</button>
+      <button type="button" data-p="today" aria-pressed="true">Today</button><button type="button" data-p="day" aria-pressed="false">Day</button><button type="button" data-p="week" aria-pressed="false">Week</button><button type="button" data-p="month" aria-pressed="false">Month</button><button type="button" data-p="year" aria-pressed="false">Year</button>
+    </div>
+  </div>
+  <div class="daybar" id="daybar" hidden>
+    <div class="dpick">
+      <button type="button" class="step" id="day-a-prev" aria-label="Previous day">&lsaquo;</button>
+      <input type="date" id="day-a" aria-label="Day to show">
+      <button type="button" class="step" id="day-a-next" aria-label="Next day">&rsaquo;</button>
+    </div>
+    <label class="cmp"><input type="checkbox" id="cmp-on">Compare with</label>
+    <div class="dpick" id="dpick-b" hidden>
+      <button type="button" class="step" id="day-b-prev" aria-label="Previous comparison day">&lsaquo;</button>
+      <input type="date" id="day-b" aria-label="Day to compare with">
+      <button type="button" class="step" id="day-b-next" aria-label="Next comparison day">&rsaquo;</button>
+    </div>
+    <div class="quick" id="cmp-quick" hidden>
+      <button type="button" data-back="1">Day before</button><button type="button" data-back="7">Week before</button><button type="button" data-back="year">Year before</button>
     </div>
   </div>
   <ul class="legend">
@@ -142,7 +180,7 @@ footer{color:var(--mute);font-size:13px;line-height:1.55;max-width:80ch}
 footer a{color:inherit}
 </style>
 <footer>
-  <p>Data: MISO's public real-time data (<a href="https://public-api.misoenergy.org/">public-api.misoenergy.org</a>), fetched by your browser each time the page refreshes. MISO reports in Eastern Standard Time; times here are shown in Central time. Generation shares leave out imports and battery charging. Week, month and year views and their prices: MISO's daily market reports (real-time generation fuel mix and real-time LMPs), added each morning. MISO is the grid operator for 15 central U.S. states from Minnesota to Louisiana, plus Manitoba. Power plant map: EIA Form 860M (Preliminary Monthly Electric Generator Inventory), refreshed weekly. Not affiliated with MISO.</p>
+  <p>Data: MISO's public real-time data (<a href="https://public-api.misoenergy.org/">public-api.misoenergy.org</a>), fetched by your browser each time the page refreshes. MISO reports in Eastern Standard Time; times here are shown in Central time. Generation shares leave out imports and battery charging. Day, week, month and year views and their prices: MISO's daily market reports (real-time generation fuel mix and real-time LMPs), added each morning. MISO is the grid operator for 15 central U.S. states from Minnesota to Louisiana, plus Manitoba. Power plant map: EIA Form 860M (Preliminary Monthly Electric Generator Inventory), refreshed weekly. Not affiliated with MISO.</p>
 </footer>
 </main>
 
@@ -187,36 +225,61 @@ function frame(el, h) {
   return {W, svg, tip};
 }
 function fail(el, what) { el.replaceChildren(); const p = document.createElement('p'); p.className = 'err'; p.textContent = `Couldn't load ${what} from MISO. It will retry in 5 minutes.`; el.append(p); }
-function axes(svg, x, y, W, H, m, tickFmt, yTicks, tickVals) {
+function axes(svg, x, y, W, H, m, tickFmt, yTicks, tickVals, yFmt) {
   const ax = d3.axisBottom(x).tickFormat(tickFmt).tickSizeOuter(0);
   if (tickVals) ax.tickValues(tickVals); else ax.ticks(Math.max(2, Math.floor((W - m.l) / 85)));
   const xa = svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(ax);
   xa.select('.domain').attr('stroke', 'var(--line)'); xa.selectAll('line').attr('stroke', 'var(--line)');
-  const ya = svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(yTicks).tickSize(-(W - m.l - m.r)));
+  const yax = d3.axisLeft(y).ticks(yTicks).tickSize(-(W - m.l - m.r));
+  if (yFmt) yax.tickFormat(yFmt);
+  const ya = svg.append('g').attr('transform', `translate(${m.l},0)`).call(yax);
   ya.select('.domain').remove(); ya.selectAll('line').attr('stroke', 'var(--grid)');
 }
 function placeTip(tip, x, W, top) {
   const w = tip.node().offsetWidth; tip.style('left', `${x > W / 2 ? x - w - 12 : x + 12}px`).style('top', `${top}px`);
 }
 
-// ---------- generation chart: today (live) or week / month / year (data/miso_history.json) ----------
-let period = 'today';
+// ---------- generation chart: today (live), one day or two compared (data/hourly/),
+// ---------- week / month / year (data/miso_history.json) ----------
+let period = 'today', dayA = null, dayB = null, cmpOn = false, drawTok = 0, lastPointer = 'mouse';
 const fmtWk = new Intl.DateTimeFormat('en-US', {timeZone: TZ, weekday: 'short'});
 const fmtDay = new Intl.DateTimeFormat('en-US', {timeZone: TZ, day: 'numeric'});
 const fmtMD = new Intl.DateTimeFormat('en-US', {timeZone: TZ, month: 'short', day: 'numeric'});
 const fmtMon = new Intl.DateTimeFormat('en-US', {timeZone: TZ, month: 'short'});
 const fmtMY = new Intl.DateTimeFormat('en-US', {timeZone: TZ, month: 'short', year: 'numeric'});
 const fmtDate = new Intl.DateTimeFormat('en-US', {timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric'});
+const fmtWMD = new Intl.DateTimeFormat('en-US', {timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric'});
+const fmtH24 = new Intl.DateTimeFormat('en-US', {timeZone: TZ, hour: 'numeric', hourCycle: 'h23'});
 const usd = (v) => (v < 0 ? `−$${(-v).toFixed(2)}` : `$${v.toFixed(2)}`);
 const usdTick = (v) => (v < 0 ? `−$${-v}` : `$${v}`);
 const PERIODS = {
   today: {title: 'Generation by source today', sub: 'Every 5 minutes, Central time. Point at the chart for exact values.'},
-  week: {title: 'Generation by source, past 7 days', sub: 'Hourly averages, Central time. Point at the chart for exact values.'},
-  month: {title: 'Generation by source, past 30 days', sub: 'Daily averages. Point at the chart for exact values.'},
-  year: {title: 'Generation by source, past 12 months', sub: 'Daily averages. Point at the chart for exact values.'},
+  day: {title: 'Generation by source', sub: 'Hourly averages, Central time. Point at the chart for exact values.'},
+  week: {title: 'Generation by source, past 7 days', sub: 'Hourly averages, Central time. Point at a day for exact values; click it to see that day.'},
+  month: {title: 'Generation by source, past 30 days', sub: 'Daily averages. Point at a day for exact values; click it to see that day.'},
+  year: {title: 'Generation by source, past 12 months', sub: 'Daily averages. Point at a day for exact values; click it to see that day.'},
 };
+const MEC_DEF = 'Marginal energy cost is the price of one more megawatt-hour of energy anywhere in MISO, before transmission losses and congestion.';
 
-// rows: [{t, <fuel GW>..., mec, ms}], for the chosen period; null when not loaded
+// MISO's market day runs midnight to midnight Eastern Standard Time; dates are 'YYYY-MM-DD' strings
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+const ymd = (s) => s.split('-').map(Number);
+const hourOf = (s, i) => { const [y, mo, d] = ymd(s); return new Date(estMs(y, mo - 1, d, i, 0)); };
+const noonOf = (s) => hourOf(s, 12);
+const marketDate = (t) => new Date(+t - 5 * 3600000).toISOString().slice(0, 10);
+const todayEst = () => marketDate(Date.now());
+const addDays = (s, n) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const yearBefore = (s) => { const [y, mo, d] = ymd(s); return new Date(Date.UTC(y - 1, mo - 1, d, 12)).toISOString().slice(0, 10); };
+const firstDay = () => (state.hist ? state.hist.daily[0][0] : null);
+const lastDay = () => (state.hist ? state.hist.daily.at(-1)[0] : addDays(todayEst(), -1));
+const longDate = (s) => fmtDate.format(noonOf(s));
+const shortDate = (s, other) => (other && s.slice(0, 4) !== other.slice(0, 4) ? longDate(s) : fmtWMD.format(noonOf(s)));
+const hourSpan = (t) => `${fmtH.format(t)}–${fmtH.format(new Date(+t + 3600000))}`;
+const mecOf = (rows) => rows.filter((r) => r.mec !== null && r.mec !== undefined).map((r) => ({t: r.t, v: r.mec}));
+const totalOf = (r) => GEN.reduce((s, k) => s + r[k], 0);
+const el$ = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+
+// rows: [{t, <fuel GW>..., mec, ms}] for today / week / month / year; null when not loaded
 function mixRows() {
   if (period === 'today') {
     const rows = state.mix;
@@ -227,49 +290,98 @@ function mixRows() {
   const h = state.hist;
   if (!h) return null;
   const ix = (name) => h.fuels.indexOf(name);
-  const ymd = (s) => s.split('-').map(Number);
   if (period === 'week') {
     const rows = h.hourly.slice(-7 * 24).map((r) => {
-      const [y, mo, d] = ymd(r[0]);
-      const o = {t: new Date(estMs(y, mo - 1, d, r[1] - 1, 0)), mec: r.at(-1)};
+      const o = {t: hourOf(r[0], r[1] - 1), mec: r.at(-1)};
       for (const g of GEN) o[g] = r[2 + ix(g)];
       return o;
     });
-    return {rows, mec: rows.filter((r) => r.mec !== null).map((r) => ({t: r.t, v: r.mec})), kind: 'hour'};
+    return {rows, mec: mecOf(rows), kind: 'hour'};
   }
   const rows = h.daily.slice(period === 'month' ? -30 : -365).map((r) => {
-    const [y, mo, d] = ymd(r[0]);
-    const o = {t: new Date(estMs(y, mo - 1, d, 12, 0)), mec: r.at(-2), ms: r.at(-1)};   // noon, so the date reads right in Central time
+    const o = {t: noonOf(r[0]), mec: r.at(-2), ms: r.at(-1)};   // noon, so the date reads right in Central time
     for (const g of GEN) o[g] = r[1 + ix(g)];
     return o;
   });
-  return {rows, mec: rows.filter((r) => r.mec !== null).map((r) => ({t: r.t, v: r.mec})), kind: 'day'};
+  return {rows, mec: mecOf(rows), kind: 'day'};
 }
 
-function drawMix() {
-  const el = $('c-mix'), data = mixRows();
-  $('mix-title').textContent = PERIODS[period].title;
-  $('mix-sub').textContent = PERIODS[period].sub;
-  if (!data || !data.rows.length) {
-    if (period === 'today') return fail(el, 'the fuel mix');
-    el.replaceChildren(); const p = document.createElement('p'); p.className = state.histErr ? 'err' : 'sub';
-    p.textContent = state.histErr ? 'Couldn\'t load the history. It will retry in 5 minutes.' : 'Loading the history…'; el.append(p);
-    $('mix-note').textContent = ''; return;
+// one market day: hourly rows from data/hourly/YYYY-MM.json; today from the live data
+// (5-minute when live5, else averaged into hours so it lines up with another day)
+const monthCache = {};
+function getMonth(mo) {
+  if (!monthCache[mo]) {
+    monthCache[mo] = fetch(`data/hourly/${mo}.json`, {cache: 'no-cache'})
+      .then((r) => (r.ok ? r.json() : null)).catch(() => null)
+      .then((d) => { if (!d) delete monthCache[mo]; return d; });
   }
-  const {rows, mec, kind} = data;
-  const H = 310, m = {t: 22, r: 46, b: 24, l: 34};
-  const {W, svg, tip} = frame(el, H);
-  svg.attr('aria-label', `Stacked area chart of MISO generation by source, ${PERIODS[period].title.replace('Generation by source', '').replace(/^, /, '').trim()}, with a line for the marginal energy cost`);
-  const st = d3.stack().keys(GEN)(rows);
-  const x = d3.scaleUtc().domain(d3.extent(rows, (r) => r.t)).range([m.l, W - m.r]);
-  const y = d3.scaleLinear().domain([0, d3.max(st.at(-1), (p) => p[1]) * 1.05]).nice().range([H - m.b, m.t]);
+  return monthCache[mo];
+}
+async function dayData(s, live5) {
+  if (s === todayEst()) {
+    const rows = state.mix;
+    if (!rows) return null;
+    if (live5) return {rows, mec: (state.mecToday || []).filter((p) => p.t >= rows[0].t && p.t <= rows.at(-1).t), kind: 'live', date: s, partial: true};
+    const base = +hourOf(s, 0), hr = (t) => Math.floor((t - base) / 3600000);
+    const acc = Array.from({length: 24}, () => ({n: 0, g: Object.fromEntries(GEN.map((k) => [k, 0])), p: []}));
+    for (const r of rows) { const i = hr(r.t); if (i >= 0 && i < 24) { acc[i].n++; for (const k of GEN) acc[i].g[k] += r[k]; } }
+    for (const p of state.mecToday || []) { const i = hr(p.t); if (i >= 0 && i < 24) acc[i].p.push(p.v); }
+    const out = [];
+    acc.forEach((a, i) => {
+      if (!a.n) return;
+      const o = {t: hourOf(s, i), i, mec: a.p.length ? Math.round(d3.mean(a.p) * 100) / 100 : null};
+      for (const k of GEN) o[k] = a.g[k] / a.n;
+      out.push(o);
+    });
+    return {rows: out, mec: mecOf(out), kind: 'dayh', date: s, partial: true};
+  }
+  const mo = await getMonth(s.slice(0, 7)), rec = mo && mo.days[s];
+  if (!rec) return null;
+  const ix = (k) => mo.fuels.indexOf(k);
+  const rows = rec.h.map((r, i) => {
+    const o = {t: hourOf(s, i), i, mec: r.at(-1), ms: rec.ms};
+    for (const k of GEN) o[k] = r[ix(k)];
+    return o;
+  });
+  return {rows, mec: mecOf(rows), kind: 'dayh', date: s, ms: rec.ms};
+}
 
-  // x ticks: hours today; one per day for the week; every few days for a month; month starts for a year
+// price axis range; rare spikes are cut off so they don't flatten the line
+function mecDomain(vals) {
+  vals = vals.slice().sort(d3.ascending);
+  const qhi = d3.quantile(vals, 0.98), qlo = d3.quantile(vals, 0.02), mx = vals.at(-1), mn = vals[0];
+  let hi = mx > 150 && mx > qhi * 2.5 ? qhi * 1.4 : mx;
+  const lo = Math.min(0, mn < -75 && mn < qlo * 2.5 ? qlo * 1.4 : mn);
+  if (hi <= lo) hi = lo + 10;
+  return {dom: d3.scaleLinear().domain([lo, hi * 1.06]).nice().domain(), mx, mn};
+}
+function spikeNote(info) {
+  if (!info) return '';
+  const [b0, b1] = info.dom;
+  let s = '';
+  if (info.mx > b1) s += ` Price spikes run off the top of the chart (highest ${usd(info.mx)}).`;
+  if (info.mn < b0) s += ` Price dips run off the bottom of the chart (lowest ${usd(info.mn)}).`;
+  return s;
+}
+
+// stacked generation by fuel with the marginal energy cost on its own axis, drawn on top.
+// o: {H, gwMax, mecInfo (shared price range), span ('month' | 'year'), onPick, label}
+function stackChart(el, data, o = {}) {
+  const {rows, mec, kind} = data;
+  const H = o.H || 310, m = {t: 22, r: 46, b: 24, l: 34};
+  const {W, svg, tip} = frame(el, H);
+  svg.attr('aria-label', o.label || 'Stacked area chart of MISO generation by source, with a line for the marginal energy cost');
+  const st = d3.stack().keys(GEN)(rows);
+  const xdom = kind === 'dayh' ? [hourOf(data.date, 0), hourOf(data.date, 23)] : d3.extent(rows, (r) => r.t);
+  const x = d3.scaleUtc().domain(xdom).range([m.l, W - m.r]);
+  const y = d3.scaleLinear().domain([0, o.gwMax || d3.max(st.at(-1), (p) => p[1]) * 1.05]).nice().range([H - m.b, m.t]);
+
+  // x ticks: hours for a day; one per day for the week; every few days for a month; month starts for a year
   let tickVals = null, tickFmt = (t) => fmtH.format(t);
   if (kind === 'hour') {
     tickVals = rows.filter((r) => fmtH.format(r.t) === '12 PM').map((r) => r.t);
     tickFmt = (t) => `${fmtWk.format(t)} ${fmtDay.format(t)}`;
-  } else if (kind === 'day' && period === 'month') {
+  } else if (kind === 'day' && o.span === 'month') {
     const k = Math.max(1, Math.ceil(rows.length / Math.max(2, Math.floor((W - m.l - m.r) / 62))));
     tickVals = rows.filter((r, i) => (rows.length - 1 - i) % k === 0).map((r) => r.t);
     tickFmt = (t) => fmtMD.format(t);
@@ -284,17 +396,11 @@ function drawMix() {
     .attr('d', d3.area().x((p) => x(p.data.t)).y0((p) => y(p[0])).y1((p) => y(p[1])));
   svg.append('text').attr('x', m.l - 6).attr('y', 11).attr('text-anchor', 'end').text('GW');
 
-  // marginal energy cost on its own axis, drawn on top; rare spikes are cut off so they don't flatten the line
-  let note = 'Marginal energy cost is the price of one more megawatt-hour of energy anywhere in MISO, before transmission losses and congestion. ';
-  if (kind === 'live') note += 'Real-time prices every 5 minutes.';
-  else note += `${kind === 'hour' ? 'Hourly' : 'Daily average'} real-time prices; prices for the last few days are preliminary. Week, month and year come from MISO's daily market reports and end yesterday.`;
-  let y2 = null;
+  let info = null;
   if (mec.length) {
-    const vals = mec.map((p) => p.v).sort(d3.ascending);
-    const qhi = d3.quantile(vals, 0.98), qlo = d3.quantile(vals, 0.02), mx = vals.at(-1), mn = vals[0];
-    const hi = mx > 150 && mx > qhi * 2.5 ? qhi * 1.4 : mx;
-    const lo = Math.min(0, mn < -75 && mn < qlo * 2.5 ? qlo * 1.4 : mn);
-    y2 = d3.scaleLinear().domain([lo, hi * 1.06]).nice().range([H - m.b, m.t]).clamp(true);
+    const own = mecDomain(mec.map((p) => p.v));
+    info = {dom: (o.mecInfo || own).dom, mx: own.mx, mn: own.mn};
+    const y2 = d3.scaleLinear().domain(info.dom).range([H - m.b, m.t]).clamp(true);
     const ra = svg.append('g').attr('class', 'mec-axis').attr('transform', `translate(${W - m.r},0)`)
       .call(d3.axisRight(y2).ticks(5).tickFormat(usdTick).tickSize(0).tickPadding(6));
     ra.select('.domain').remove();
@@ -302,23 +408,18 @@ function drawMix() {
     const line = d3.line().x((p) => x(p.t)).y((p) => y2(p.v));
     svg.append('path').datum(mec).attr('class', 'mec-halo').attr('d', line);
     svg.append('path').datum(mec).attr('class', 'mec-line').attr('d', line);
-    const [b0, b1] = y2.domain();
-    if (mx > b1) note += ` Price spikes run off the top of the chart (highest ${usd(mx)}).`;
-    if (mn < b0) note += ` Price dips run off the bottom of the chart (lowest ${usd(mn)}).`;
-  } else if (kind === 'live') {
-    note = state.mecErr ? 'Couldn\'t load today\'s marginal energy cost from MISO. It will retry in 5 minutes.' : 'Loading today\'s marginal energy cost…';
   }
-  $('mix-note').textContent = note;
 
   const rule = svg.append('line').attr('y1', m.t).attr('y2', H - m.b).attr('stroke', 'var(--mute)').style('display', 'none');
-  const mecTimes = mec.map((p) => +p.t);
-  svg.append('rect').attr('x', m.l).attr('y', m.t).attr('width', W - m.l - m.r).attr('height', H - m.t - m.b).attr('fill', 'transparent')
+  const times = rows.map((q) => +q.t), mecTimes = mec.map((p) => +p.t);
+  const pick = (ev) => rows[d3.bisectCenter(times, +x.invert(d3.pointer(ev)[0]))];
+  const hit = svg.append('rect').attr('x', m.l).attr('y', m.t).attr('width', W - m.l - m.r).attr('height', H - m.t - m.b).attr('fill', 'transparent')
     .on('pointermove', (ev) => {
-      const r = rows[d3.bisectCenter(rows.map((q) => +q.t), +x.invert(d3.pointer(ev)[0]))];
-      const tot = GEN.reduce((s, k) => s + r[k], 0);
+      lastPointer = ev.pointerType || 'mouse';
+      const r = pick(ev), tot = totalOf(r);
       rule.attr('x1', x(r.t)).attr('x2', x(r.t)).style('display', null);
       tip.style('display', null).selectAll('*').remove();
-      const when = kind === 'live' ? fmtHM.format(r.t) : kind === 'hour' ? fmtDH.format(r.t) : fmtDate.format(r.t);
+      const when = kind === 'live' ? fmtHM.format(r.t) : kind === 'dayh' ? hourSpan(r.t) : kind === 'hour' ? fmtDH.format(r.t) : fmtDate.format(r.t);
       tip.append('div').append('b').text(`${when} · ${tot.toFixed(1)} GW${kind === 'day' ? ' average' : ''}`);
       const q = mec.length ? mec[d3.bisectCenter(mecTimes, +r.t)] : null;
       const price = q && Math.abs(q.t - r.t) <= (kind === 'live' ? 450000 : 1000) ? q.v : null;
@@ -326,17 +427,266 @@ function drawMix() {
       pdiv.append('b').text(`${kind === 'day' ? 'Avg. marginal' : 'Marginal'} energy cost: ${price === null ? '—' : usd(price) + '/MWh'}`);
       if (price !== null && r.ms === 1) pdiv.append('span').text(' (preliminary)');
       for (const k of [...GEN].reverse()) tip.append('div').text(`${k}: ${r[k].toFixed(1)} GW (${Math.round(r[k] / tot * 100)}%)`);
+      if (o.onPick && lastPointer === 'mouse') tip.append('div').style('color', 'var(--mute)').text('Click to see this day');
       placeTip(tip, x(r.t), W, m.t);
+    })
+    .on('pointerleave', () => { tip.style('display', 'none'); rule.style('display', 'none'); });
+  if (o.onPick) hit.style('cursor', 'pointer').on('click', (ev) => { if (lastPointer === 'mouse') o.onPick(pick(ev)); });
+  return info;
+}
+
+function message(el, text, isErr) {
+  el.replaceChildren(el$('p', isErr ? 'err' : 'sub', text));
+}
+
+function drawMix() {
+  if (period === 'day') return drawDay();
+  ++drawTok;
+  const el = $('c-mix'), data = mixRows();
+  $('daybar').hidden = true;
+  $('mix-title').textContent = PERIODS[period].title;
+  $('mix-sub').textContent = PERIODS[period].sub;
+  if (!data || !data.rows.length) {
+    $('mix-note').textContent = '';
+    if (period === 'today') return fail(el, 'the fuel mix');
+    return message(el, state.histErr ? 'Couldn\'t load the history. It will retry in 5 minutes.' : 'Loading the history…', state.histErr);
+  }
+  const info = stackChart(el, data, {
+    span: period,
+    onPick: period === 'today' ? null : (r) => openDay(marketDate(r.t)),
+    label: `Stacked area chart of MISO generation by source, ${PERIODS[period].title.replace('Generation by source', '').replace(/^, /, '').trim()}, with a line for the marginal energy cost`,
+  });
+  let note = MEC_DEF + ' ';
+  if (data.kind === 'live') note += 'Real-time prices every 5 minutes.';
+  else note += `${data.kind === 'hour' ? 'Hourly' : 'Daily average'} real-time prices; prices for the last few days are preliminary. Week, month and year come from MISO's daily market reports and end yesterday.`;
+  if (!data.mec.length && data.kind === 'live') note = state.mecErr ? 'Couldn\'t load today\'s marginal energy cost from MISO. It will retry in 5 minutes.' : 'Loading today\'s marginal energy cost…';
+  $('mix-note').textContent = note + spikeNote(info);
+}
+
+function dayNote(days) {
+  const live = days.some((d) => d.kind === 'live');
+  let s = live ? 'Today is live, every 5 minutes. ' : '';
+  if (days.some((d) => d.kind === 'dayh' && !d.partial)) s += 'Past days are hourly averages from MISO\'s daily market reports. ';
+  s += 'MISO\'s day runs midnight to midnight Eastern time, so in winter it starts at 11 PM Central the evening before. ' + MEC_DEF;
+  const pre = days.filter((d) => d.ms === 1).map((d) => shortDate(d.date));
+  if (pre.length) s += ` Prices for ${pre.join(' and ')} are preliminary until MISO posts final prices, about 5 days later.`;
+  return s;
+}
+function dayMissing(el, dates) {
+  $('mix-note').textContent = '';
+  if (dates.includes(todayEst()) && !state.mix) return message(el, 'Loading today\'s data…');
+  const range = firstDay() ? ` Days from ${longDate(firstDay())} to ${longDate(lastDay())} are available, plus today so far.` : '';
+  message(el, `No hourly data for ${dates.map(longDate).join(' or ')}.${range}`);
+}
+
+async function drawDay() {
+  const tok = ++drawTok, el = $('c-mix');
+  if (!dayA) dayA = lastDay();
+  if (cmpOn && !dayB) dayB = clampDay(addDays(dayA, -1));
+  syncDayBar();
+  if (!cmpOn) {
+    const isToday = dayA === todayEst();
+    $('mix-title').textContent = isToday ? 'Generation by source today' : `Generation by source, ${longDate(dayA)}`;
+    $('mix-sub').textContent = isToday ? PERIODS.today.sub : PERIODS.day.sub;
+    const a = await dayData(dayA, true);
+    if (tok !== drawTok) return;
+    if (!a || a.rows.length < 2) return dayMissing(el, [dayA]);
+    const info = stackChart(el, a, {label: `Stacked area chart of MISO generation by source on ${longDate(dayA)}, with a line for the marginal energy cost`});
+    $('mix-note').textContent = dayNote([a]) + spikeNote(info);
+    return;
+  }
+  $('mix-title').textContent = `${longDate(dayA)} compared with ${longDate(dayB)}`;
+  $('mix-sub').textContent = 'Hourly averages, Central time, on the same scales. Point at a chart for exact values.';
+  const [a, b] = await Promise.all([dayData(dayA), dayData(dayB)]);
+  if (tok !== drawTok) return;
+  if (!a || !b || !a.rows.length || !b.rows.length) return dayMissing(el, [(!a || !a.rows.length) && dayA, (!b || !b.rows.length) && dayB].filter(Boolean));
+
+  el.replaceChildren();
+  const grid = el$('div', 'cmpgrid'), boxes = [];
+  for (const [d, other] of [[a, b], [b, a]]) {
+    const box = el$('div', 'cmpbox'), chart = el$('div', 'chart');
+    let head = shortDate(d.date, other.date);
+    if (d.partial) head += ' (today so far)';
+    box.append(el$('h3', '', head), chart);
+    grid.append(box); boxes.push(chart);
+  }
+  el.append(grid);
+  const gwMax = d3.max([a, b], (d) => d3.max(d.rows, totalOf)) * 1.05;
+  const prices = [...a.mec, ...b.mec].map((p) => p.v);
+  const mi = prices.length ? mecDomain(prices) : null;
+  const infoA = stackChart(boxes[0], a, {H: 250, gwMax, mecInfo: mi, label: `Stacked area chart of generation by source on ${longDate(a.date)}`});
+  stackChart(boxes[1], b, {H: 250, gwMax, mecInfo: mi, label: `Stacked area chart of generation by source on ${longDate(b.date)}`});
+
+  const ov = el$('div', 'cmpbox');
+  const lg = el$('ul', 'legend');
+  const la = el$('li', 'mec'); la.append(el$('i', 'mecl'), shortDate(a.date, b.date));
+  const lb = el$('li'); const ib = el$('i', 'dash'); ib.style.color = 'var(--mute)'; lb.append(ib, shortDate(b.date, a.date));
+  lg.append(la, lb);
+  const ovChart = el$('div', 'chart');
+  ovChart.style.minHeight = '200px';
+  ov.append(el$('h3', '', 'Marginal energy cost by hour, $/MWh'), lg, ovChart);
+  el.append(ov);
+  drawMecCompare(ovChart, a, b, mi);
+
+  const tb = el$('div', 'cmpbox');
+  tb.append(el$('h3', '', 'Side by side'), cmpTable(a, b));
+  el.append(tb);
+  $('mix-note').textContent = dayNote([a, b]) + (mi ? spikeNote({dom: mi.dom, mx: mi.mx, mn: mi.mn}) : '');
+  return infoA;
+}
+
+// both days' hourly marginal energy cost on one chart
+function drawMecCompare(el, a, b, mi) {
+  if (!mi) return message(el, 'No prices for these days.');
+  const H = 200, m = {t: 10, r: 12, b: 24, l: 50};
+  const {W, svg, tip} = frame(el, H);
+  svg.attr('aria-label', `Line chart of hourly marginal energy cost on ${longDate(a.date)} and ${longDate(b.date)}`);
+  const x = d3.scaleLinear().domain([0, 23]).range([m.l, W - m.r]);
+  const y = d3.scaleLinear().domain(mi.dom).range([H - m.b, m.t]).clamp(true);
+  const lab = (i) => fmtH.format(hourOf(a.date, i));
+  const every = W < 520 ? 6 : 3;   // label the same Central-time hours as the charts above (12 AM, 3 AM, ...)
+  const ticks = d3.range(24).filter((i) => { const h = +fmtH24.format(hourOf(a.date, i)) % 24; return h % every === 0; });
+  axes(svg, x, y, W, H, m, lab, 4, ticks, usdTick);
+  const pts = (d) => d.rows.filter((r) => r.mec !== null && r.mec !== undefined).map((r) => ({i: r.i, v: r.mec}));
+  const line = d3.line().x((p) => x(p.i)).y((p) => y(p.v));
+  svg.append('path').datum(pts(b)).attr('fill', 'none').attr('stroke', 'var(--mute)').attr('stroke-width', 2).attr('stroke-dasharray', '5 4').attr('d', line);
+  svg.append('path').datum(pts(a)).attr('class', 'mec-halo').attr('d', line);
+  svg.append('path').datum(pts(a)).attr('class', 'mec-line').attr('d', line);
+  const byA = new Map(pts(a).map((p) => [p.i, p.v])), byB = new Map(pts(b).map((p) => [p.i, p.v]));
+  const rule = svg.append('line').attr('y1', m.t).attr('y2', H - m.b).attr('stroke', 'var(--mute)').style('display', 'none');
+  svg.append('rect').attr('x', m.l).attr('y', m.t).attr('width', W - m.l - m.r).attr('height', H - m.t - m.b).attr('fill', 'transparent')
+    .on('pointermove', (ev) => {
+      const i = Math.max(0, Math.min(23, Math.round(x.invert(d3.pointer(ev)[0]))));
+      rule.attr('x1', x(i)).attr('x2', x(i)).style('display', null);
+      tip.style('display', null).selectAll('*').remove();
+      tip.append('div').append('b').text(hourSpan(hourOf(a.date, i)));
+      const va = byA.get(i), vb = byB.get(i);
+      tip.append('div').text(`${shortDate(a.date, b.date)}: ${va === undefined ? '—' : usd(va)}`);
+      tip.append('div').text(`${shortDate(b.date, a.date)}: ${vb === undefined ? '—' : usd(vb)}`);
+      if (va !== undefined && vb !== undefined) tip.append('div').style('color', 'var(--mute)').text(`Difference: ${signed(va - vb, usd)}`);
+      placeTip(tip, x(i), W, m.t);
     })
     .on('pointerleave', () => { tip.style('display', 'none'); rule.style('display', 'none'); });
 }
 
-for (const b of document.querySelectorAll('#mix .seg button')) b.addEventListener('click', () => {
-  period = b.dataset.p;
-  for (const o of document.querySelectorAll('#mix .seg button')) o.setAttribute('aria-pressed', String(o === b));
+const signed = (v, f) => { const a = f(Math.abs(v)); return a === f(0) ? '±' + a : (v > 0 ? '+' : '−') + a; };
+const gw = (v) => `${v.toFixed(1)} GW`;
+const pct = (v) => `${v.toFixed(1)}%`;
+const pts = (v) => `${v.toFixed(1)} pts`;
+
+// summary table over the hours both days have (all 24 unless one of them is today)
+function cmpTable(a, b) {
+  const bi = new Map(b.rows.map((r) => [r.i, r]));
+  const A = a.rows.filter((r) => bi.has(r.i)), B = A.map((r) => bi.get(r.i));
+  if (!A.length) return el$('p', 'sub', 'No hours to compare yet.');
+  const stats = (rs) => {
+    const sum = d3.sum(rs, totalOf);
+    const priced = rs.filter((r) => r.mec !== null && r.mec !== undefined);
+    return {
+      total: d3.mean(rs, totalOf), sum,
+      fuel: Object.fromEntries(GEN.map((k) => [k, d3.mean(rs, (r) => r[k])])),
+      share: Object.fromEntries(GEN.map((k) => [k, d3.sum(rs, (r) => r[k]) / sum * 100])),
+      ws: d3.sum(rs, (r) => r.Wind + r.Solar) / sum * 100,
+      cf: d3.sum(rs, (r) => r.Wind + r.Solar + r.Nuclear) / sum * 100,
+      peak: d3.greatest(rs, totalOf),
+      mec: priced.length ? d3.mean(priced, (r) => r.mec) : null,
+      hi: d3.greatest(priced, (r) => r.mec), lo: d3.least(priced, (r) => r.mec),
+    };
+  };
+  const sa = stats(A), sb = stats(B);
+  const rows = [
+    ['Average generation', gw(sa.total), gw(sb.total), signed(sa.total - sb.total, gw)],
+    ...[...GEN].reverse().map((k) => [k, `${gw(sa.fuel[k])} (${Math.round(sa.share[k])}%)`, `${gw(sb.fuel[k])} (${Math.round(sb.share[k])}%)`, signed(sa.fuel[k] - sb.fuel[k], gw)]),
+    ['Wind + solar share', pct(sa.ws), pct(sb.ws), signed(sa.ws - sb.ws, pts)],
+    ['Carbon-free share', pct(sa.cf), pct(sb.cf), signed(sa.cf - sb.cf, pts)],
+    ['Busiest hour', `${gw(totalOf(sa.peak))} at ${fmtH.format(sa.peak.t)}`, `${gw(totalOf(sb.peak))} at ${fmtH.format(sb.peak.t)}`, signed(totalOf(sa.peak) - totalOf(sb.peak), gw)],
+  ];
+  if (sa.mec !== null && sb.mec !== null) rows.push(
+    ['Average marginal energy cost', usd(sa.mec), usd(sb.mec), signed(sa.mec - sb.mec, usd)],
+    ['Highest hourly cost', `${usd(sa.hi.mec)} at ${fmtH.format(sa.hi.t)}`, `${usd(sb.hi.mec)} at ${fmtH.format(sb.hi.t)}`, signed(sa.hi.mec - sb.hi.mec, usd)],
+    ['Lowest hourly cost', `${usd(sa.lo.mec)} at ${fmtH.format(sa.lo.t)}`, `${usd(sb.lo.mec)} at ${fmtH.format(sb.lo.t)}`, signed(sa.lo.mec - sb.lo.mec, usd)]);
+  const t = el$('table', 'cmptable'), head = el$('thead'), hr = el$('tr');
+  for (const h of ['', shortDate(a.date, b.date), shortDate(b.date, a.date), 'Difference']) hr.append(el$('th', '', h));
+  head.append(hr);
+  const body = el$('tbody');
+  for (const r of rows) { const tr = el$('tr'); tr.append(el$('th', '', r[0])); for (const c of r.slice(1)) tr.append(el$('td', '', c)); body.append(tr); }
+  t.append(head, body);
+  const wrap = el$('div', 'tablewrap');
+  wrap.append(t);
+  let cap = `Difference = ${shortDate(a.date, b.date)} minus ${shortDate(b.date, a.date)}.`;
+  if (A.length < 24 && A.length) cap += ` Only the hours both days have are compared: ${fmtH.format(A[0].t)} to ${fmtH.format(new Date(+A.at(-1).t + 3600000))} Central.`;
+  const box = el$('div');
+  box.append(wrap, el$('p', 'sub', cap));
+  return box;
+}
+
+// ---------- period buttons, day pickers and the address-bar link ----------
+function clampDay(s) {
+  const mn = firstDay(), mx = todayEst();
+  return mn && s < mn ? mn : s > mx ? mx : s;
+}
+function syncDayBar() {
+  $('daybar').hidden = false;
+  const mn = firstDay() || '', mx = todayEst();
+  for (const id of ['day-a', 'day-b']) { $(id).min = mn; $(id).max = mx; }
+  $('day-a').value = dayA || '';
+  $('day-b').value = dayB || '';
+  $('cmp-on').checked = cmpOn;
+  $('dpick-b').hidden = !cmpOn;
+  $('cmp-quick').hidden = !cmpOn;
+  $('day-a-prev').disabled = !!mn && dayA <= mn;
+  $('day-a-next').disabled = dayA >= mx;
+  $('day-b-prev').disabled = !!mn && dayB <= mn;
+  $('day-b-next').disabled = !dayB || dayB >= mx;
+}
+function writeHash() {
+  const h = period === 'today' ? '' : period === 'day' ? `#day=${dayA}${cmpOn && dayB ? `&vs=${dayB}` : ''}` : `#${period}`;
+  if (location.hash !== h) history.replaceState(null, '', h || location.pathname + location.search);
+}
+function readHash() {
+  const h = decodeURIComponent(location.hash.slice(1));
+  const q = new URLSearchParams(h.includes('=') ? h : '');
+  if (ISO.test(q.get('day') || '')) {
+    period = 'day'; dayA = q.get('day');
+    cmpOn = ISO.test(q.get('vs') || '');
+    if (cmpOn) dayB = q.get('vs');
+  } else period = PERIODS[h] ? h : 'today';
+  for (const o of document.querySelectorAll('#mix .seg button')) o.setAttribute('aria-pressed', String(o.dataset.p === period));
+}
+function setPeriod(p) {
+  period = p;
+  for (const o of document.querySelectorAll('#mix .seg button')) o.setAttribute('aria-pressed', String(o.dataset.p === p));
+  if (p === 'day' && !dayA) dayA = lastDay();
+  writeHash();
   drawMix();
-  if (period !== 'today' && !state.hist) loadHistory();
+  if (p !== 'today' && !state.hist) loadHistory();
+}
+function openDay(s) { dayA = s; setPeriod('day'); }
+function setDay(which, s) {
+  if (!ISO.test(s || '')) return;
+  s = clampDay(s);
+  if (which === 'a') dayA = s; else dayB = s;
+  writeHash();
+  drawMix();
+}
+for (const b of document.querySelectorAll('#mix .seg button')) b.addEventListener('click', () => setPeriod(b.dataset.p));
+$('day-a').addEventListener('change', (e) => setDay('a', e.target.value));
+$('day-b').addEventListener('change', (e) => setDay('b', e.target.value));
+$('day-a-prev').addEventListener('click', () => setDay('a', addDays(dayA, -1)));
+$('day-a-next').addEventListener('click', () => setDay('a', addDays(dayA, 1)));
+$('day-b-prev').addEventListener('click', () => setDay('b', addDays(dayB, -1)));
+$('day-b-next').addEventListener('click', () => setDay('b', addDays(dayB, 1)));
+$('cmp-on').addEventListener('change', (e) => {
+  cmpOn = e.target.checked;
+  if (cmpOn && !dayB) dayB = clampDay(addDays(dayA, -1));
+  writeHash();
+  drawMix();
 });
+for (const b of document.querySelectorAll('#cmp-quick button')) b.addEventListener('click', () => {
+  setDay('b', b.dataset.back === 'year' ? yearBefore(dayA) : addDays(dayA, -Number(b.dataset.back)));
+});
+window.addEventListener('hashchange', () => { readHash(); drawMix(); if (period !== 'today' && !state.hist) loadHistory(); });
+readHash();
 
 // today's marginal energy cost: MEC = LMP - MLC - MCC, the same at every node, so one hub is enough.
 // MISO only offers today's history for all ~2,600 nodes at once (several MB), so stream it and keep one hub,

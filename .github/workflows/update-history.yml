@@ -24,12 +24,12 @@ jobs:
       - run: python scripts/update_history.py
       - name: Commit if the data changed
         run: |
-          if git diff --quiet -- docs/data/miso_history.json && [ -z "$(git ls-files --others -- docs/data/miso_history.json)" ]; then
+          if git diff --quiet -- docs/data/miso_history.json docs/data/hourly && [ -z "$(git ls-files --others -- docs/data/miso_history.json docs/data/hourly)" ]; then
             echo "No new MISO history"
           else
             git config user.name "github-actions[bot]"
             git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-            git add docs/data/miso_history.json
+            git add docs/data/miso_history.json docs/data/hourly
             git commit -m "Update MISO week/month/year history"
             git pull --rebase
             git push

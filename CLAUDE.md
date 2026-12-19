@@ -25,7 +25,13 @@ Energy-transition charts and a live MISO grid page.
   - Today: MISO only serves today's 5-minute ex-post prices for all ~2,600 nodes at once
     (MarketPricing/GetRealTimeFiveMinExPost/Rolling, ~8 MB gzipped by evening), so the page streams it
     once and keeps only MINN.HUB, then appends from .../Current (~40 KB) every 5 minutes.
-  - Week (hourly), Month and Year (daily averages) read docs/data/miso_history.json.
+  - Week (hourly), Month and Year (daily averages) read docs/data/miso_history.json; clicking a day
+    (mouse only, so touch can still read tooltips) opens it in the Day view.
+  - Day: date picker for any day (hourly, docs/data/hourly/YYYY-MM.json, fetched per month); today shows
+    the live 5-minute data. "Compare with" adds a second day: both stacked charts on shared GW and $
+    scales, an hourly price overlay and a side-by-side table. With today, only the hours both days have
+    are compared (today averaged into hours). The address bar keeps the view: #day=YYYY-MM-DD&vs=YYYY-MM-DD,
+    #week, #month, #year.
 
 ### Daily history update (GitHub Actions)
 - .github/workflows/update-history.yml runs daily 12:41 UTC (and on demand). It runs
@@ -33,7 +39,9 @@ Energy-transition charts and a live MISO grid page.
   YYYYMMDD_sr_gfm.xlsx (real-time fuel mix by hour; the file date is the PUBLISH date, it covers the
   day before) and YYYYMMDD_rt_lmp_final.csv, else _prelim.csv (hourly LMP/MCC/MLC per node; MEC = median
   over the hubs). Preliminary prices are upgraded to final for 21 days. Hydro is counted as Other,
-  like MISO's live fuel mix. Daily rows are kept forever; hourly rows for the last 8 days.
+  like MISO's live fuel mix. Daily rows are kept forever; miso_history.json also carries the last 8 days
+  hourly (week view), and docs/data/hourly/YYYY-MM.json keeps every day's 24 hours (day view). Files are
+  rewritten only when their data changes, so a run with nothing new commits nothing.
 - Both data workflows share the concurrency group `data-commit` so their pushes don't race.
 
 ### Weekly plant-map update (GitHub Actions)
