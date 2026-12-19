@@ -304,7 +304,7 @@ for (const [id, o] of Object.entries({
 })) GRIDS[id] = {hubWord: 'zone', eia: true, from: 'EIA', source: EIA_SOURCE, ...o};
 for (const [id, h] of Object.entries({ercot: 6, spp: 6, ten: 6, caiso: 8, nw: 8, sw: 7})) GRIDS[id].std = h;
 GRIDS.all = {...GRIDS.fla, name: 'Lower 48', poss: 'the Lower 48\'s', title: 'All U.S. grids', region: 'the 48 contiguous states: all 13 of EIA\'s regions together',
-  note: 'Most of the country\'s grids have wholesale markets, but there\'s no single national price.'};
+  note: 'most of the country\'s grids have wholesale markets, but there\'s no single national price.'};
 for (const id of ['se', 'car', 'fla', 'ten', 'nw', 'sw', 'all']) GRIDS[id].nomarket = true;
 // grids whose history has prices (scripts/update_grid_history.py)
 GRIDS.nyiso.histPrices = 'History prices are hourly real-time marginal energy cost from NYISO\'s price archive (the median of its 11 zones).';
