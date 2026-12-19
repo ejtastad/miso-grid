@@ -16,6 +16,9 @@ Energy-transition charts and a live MISO grid page.
     Previous (all of yesterday). So it is fetched only when the today line is shown (needsMec), at low
     priority, and the parsed points are kept in localStorage (miso-grid:mec-today) so a reload within
     ~12 minutes needs only Current, and a later visit shows the line while it refreshes.
+  - A small script in <head> starts the five live MISO requests (window.__misoEarly, used once by get())
+    while d3 downloads, and the first load draws each part as its data arrives (MISO's feeds vary from
+    0.5 s to 4 s), instead of waiting for all five.
   - Charts redraw only when the page WIDTH changes (ResizeObserver); the height-triggered cascade used to
     redraw everything 5x per load. Until the first load finishes, charts say "Loading…", not an error.
   - The plant map loads when it comes near the screen (IntersectionObserver); its height is reserved.
