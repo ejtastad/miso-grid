@@ -6,6 +6,7 @@
 <title>MISO grid right now</title>
 <meta name="description" content="Live view of the Midcontinent ISO (MISO) power grid: generation by fuel, wind and solar vs forecast, demand and wholesale prices, updated every 5 minutes from MISO's public data.">
 <link rel="preconnect" href="https://public-api.misoenergy.org" crossorigin>
+<link rel="preconnect" href="https://grid-proxy.power-grid-data.workers.dev" crossorigin>
 <link rel="preload" href="fonts/fira-sans-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/fira-sans-700.woff2" as="font" type="font/woff2" crossorigin>
 <script>
@@ -14,7 +15,7 @@
 window.__proxy = (() => {
   const q = new URLSearchParams(location.search).get('proxy');
   return q && /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? q.replace(/\/$/, '') : '';
-})() || '';
+})() || 'https://grid-proxy.power-grid-data.workers.dev';
 // ask for the live data right away, while d3 and the page script are still downloading;
 // the first refresh picks these up (see get() and loadProxy() below)
 window.__grid = (/(?:^#|&)grid=([a-z]+)/.exec(location.hash) || [])[1] || 'miso';

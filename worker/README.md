@@ -20,6 +20,7 @@ npx wrangler deploy                   # prints https://grid-proxy.<your-subdomai
 
 The workers.dev subdomain is public (it goes into the page), so pick one without personal details.
 Then set that URL in docs/index.html (`window.__proxy = ... || 'https://...'`) and push.
+Deployed 2026-12-19 at https://grid-proxy.power-grid-data.workers.dev (KV id in wrangler.toml).
 
 ## Run locally (no wrangler needed)
 
