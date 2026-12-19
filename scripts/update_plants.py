@@ -1,6 +1,6 @@
 """Download EIA's latest EIA-860M generator inventory and write each grid's plant data for the website map.
 
-Output: docs/data/<grid>_plants.json for every grid in GRIDS (miso, nyiso, isone, pjm, spp, ercot, caiso)
+Output: docs/data/<grid>_plants.json for every grid in GRIDS (the ISOs plus the EIA regions se, car, fla, ten, nw, sw)
   {"as_of": "...", "source": url, "updated": iso, "fuels": [...], "gw": {fuel: GW},
    "plants": [[lon, lat, mw, fuel_index, name, state], ...]}
 Run from the repo root:  python scripts/update_plants.py
@@ -11,7 +11,15 @@ from pathlib import Path
 import pandas as pd
 
 PAGE = "https://www.eia.gov/electricity/data/eia860m/"
-GRIDS = {"miso": "MISO", "nyiso": "NYIS", "isone": "ISNE", "pjm": "PJM", "spp": "SWPP", "ercot": "ERCO", "caiso": "CISO"}   # grid -> EIA balancing authority code
+# grid -> EIA balancing authority code(s); the regions without a market operator follow EIA-930's region lists
+GRIDS = {"miso": "MISO", "nyiso": "NYIS", "isone": "ISNE", "pjm": "PJM", "spp": "SWPP", "ercot": "ERCO", "caiso": "CISO",
+         "se": ["SOCO", "AEC", "SEPA"],
+         "car": ["CPLE", "CPLW", "DUK", "SC", "SCEG", "YAD"],
+         "fla": ["FPL", "FPC", "TEC", "JEA", "SEC", "FMPP", "GVL", "HST", "TAL", "NSB"],
+         "ten": ["TVA"],
+         "nw": ["AVA", "AVRN", "BPAT", "CHPD", "DOPD", "GCPD", "GRID", "GWA", "IPCO", "NEVP", "NWMT", "PACE", "PACW", "PGE",
+                "PSCO", "PSEI", "SCL", "TPWR", "WACM", "WAUW", "WWA"],
+         "sw": ["AZPS", "DEAA", "EPE", "GRIF", "HGMA", "PNM", "SRP", "TEPC", "WALC"]}
 OUT = {k: Path(f"docs/data/{k}_plants.json") for k in GRIDS}
 UA = {"User-Agent": "miso-grid-map-updater/1.0 (+https://github.com/ejtastad/miso-grid)"}   # EIA refuses browser-like strings (403)
 FUELS = ["Coal", "Natural gas", "Nuclear", "Wind", "Solar", "Hydro", "Storage", "Oil, biomass & other"]
@@ -57,7 +65,7 @@ def main():
     head = pd.read_excel(io.BytesIO(raw), sheet_name="Operating", header=None, nrows=1).iloc[0, 0]
     every = pd.read_excel(io.BytesIO(raw), sheet_name="Operating", header=2)
     for grid, ba in GRIDS.items():
-        write(grid, every[every["Balancing Authority Code"] == ba].copy(), url, name, head)
+        write(grid, every[every["Balancing Authority Code"].isin([ba] if isinstance(ba, str) else ba)].copy(), url, name, head)
 
 
 def write(grid, g, url, name, head):

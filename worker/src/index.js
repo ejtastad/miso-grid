@@ -18,9 +18,12 @@
 
 const UA = {'User-Agent': 'Mozilla/5.0 (compatible; miso-grid page proxy; github.com/ejtastad/miso-grid)'};
 // cron schedule (must match wrangler.toml) -> grids fetched and stored together under one KV key
-// spp is written but not scheduled: portal.spp.org doesn't answer Cloudflare Workers (every request timed out
-// on 2026-12-19, while the same requests work from elsewhere)
-const GROUPS = {'2-59/5 * * * *': ['nyiso'], '3-59/5 * * * *': ['isone', 'miso'], '4-59/5 * * * *': ['caiso', 'ercot']};
+// sppPortal is written but not scheduled: portal.spp.org doesn't answer Cloudflare Workers (every request timed out
+// on 2026-12-19, while the same requests work from elsewhere); SPP comes from EIA instead, like the regions
+// without a market operator. EIA's data is hourly, so that group runs every 15 minutes (96 writes a day).
+const EIA_GRIDS = {spp: 'CENT', pjm: 'MIDA', se: 'SE', car: 'CAR', fla: 'FLA', ten: 'TEN', nw: 'NW', sw: 'SW'};
+const GROUPS = {'2-59/5 * * * *': ['nyiso'], '3-59/5 * * * *': ['isone', 'miso'], '4-59/5 * * * *': ['caiso', 'ercot'],
+  '1-59/15 * * * *': Object.keys(EIA_GRIDS)};
 const keyOf = (grid) => 'live:' + Object.values(GROUPS).findIndex((gs) => gs.includes(grid));
 const SCHEDULED = new Set(Object.values(GROUPS).flat());
 const DAY = 86400000;
@@ -288,9 +291,22 @@ const ER_FUELS = ['Nuclear', 'Coal', 'Gas', 'Hydro', 'Other', 'Battery', 'Wind',
 const ER_HUBS = {hbHouston: 'Houston', hbNorth: 'North', hbPan: 'Panhandle', hbSouth: 'South', hbWest: 'West'};
 async function ercot(now, prev) {
   const base = 'https://www.ercot.com/api/1/services/read/dashboards/';
-  const [fm, sd, ws, spp] = await Promise.all([text(base + 'fuel-mix.json').then(JSON.parse), text(base + 'supply-demand.json').then(JSON.parse),
-    text(base + 'combine-wind-solar.json').then(JSON.parse), text(base + 'system-wide-prices.json').then(JSON.parse).catch(() => null)]);
+  // each feed may fail on its own (ERCOT has refused some of them to the Worker); a failed part keeps the last data
+  const names = ['fuel-mix', 'supply-demand', 'combine-wind-solar', 'system-wide-prices'];
+  const got = await Promise.allSettled(names.map((n) => text(base + n + '.json').then(JSON.parse)));
+  const failed = names.filter((n, i) => got[i].status !== 'fulfilled');
+  if (failed.length === names.length) throw got[0].reason;
+  const [fm, sd, ws, spp] = got.map((r) => (r.status === 'fulfilled' ? r.value : null));
   const day = CT.date(now);
+  if (!fm || !sd || !ws) {
+    const keep = prev && CT.date(prev.at || 0) === day ? prev : {mix: [], load: [], ws: null, snap: {}};
+    const part = await ercotParts(fm || {data: {}}, sd || {data: []}, ws, spp, day, prev);
+    return {...part, mix: fm ? part.mix : keep.mix, load: sd ? part.load : keep.load, ws: ws ? part.ws : keep.ws,
+      snap: {...part.snap, ...(sd ? {} : {demand: keep.snap.demand, peak: keep.snap.peak})}, warn: 'failed: ' + failed.join(', ')};
+  }
+  return {...(await ercotParts(fm, sd, ws, spp, day, prev)), ...(failed.length ? {warn: 'failed: ' + failed.join(', ')} : {})};
+}
+async function ercotParts(fm, sd, ws, spp, day, prev) {
   const mix = Object.entries((fm.data || {})[day] || {}).map(([ts, f]) => {
     const v = Object.fromEntries(ER_FUELS.map((k) => [k, 0]));
     for (const [name, o] of Object.entries(f)) if (ER_FUEL[name]) v[ER_FUEL[name]] += Math.max(0, +o.gen || 0);
@@ -301,7 +317,7 @@ async function ercot(now, prev) {
   const act = rows.filter((r) => !r[2]), fc = rows.filter((r) => r[2]);
   const load = [...act.map(([t, v]) => [t, r1(v / 1000), null]), ...fc.map(([t, v]) => [t, null, r1(v / 1000)])].sort((a, b) => a[0] - b[0]);
 
-  const wsRows = [ws.currentDay, ws.nextDay].flatMap((d) => Object.values((d && d.data) || {}))
+  const wsRows = !ws ? null : [ws.currentDay, ws.nextDay].flatMap((d) => Object.values((d && d.data) || {}))
     .map((r) => [+r.epoch - 3600000, r.actualWind, r.stwpf, r.actualSolar, r.stppf].map((v, i) => (i && (v === null || v === undefined) ? null : i ? r1(Math.max(0, +v) / 1000) : v)))
     .filter((r) => isFinite(r[0])).sort((a, b) => a[0] - b[0]);
 
@@ -321,7 +337,7 @@ async function ercot(now, prev) {
 const SP_FUEL = {Coal: 'Coal', 'Diesel Fuel Oil': 'Oil', Hydro: 'Hydro', 'Natural Gas': 'Gas', Nuclear: 'Nuclear', Solar: 'Solar',
   'Waste Disposal Services': 'Other', Wind: 'Wind', 'Waste Heat': 'Other', 'Energy Storage': 'Battery', Other: 'Other'};
 const SP_FUELS = ['Nuclear', 'Coal', 'Oil', 'Gas', 'Hydro', 'Other', 'Battery', 'Wind', 'Solar'];
-async function spp(now, prev) {
+async function sppPortal(now, prev) {
   const chart = (name) => text(`https://portal.spp.org/chart-api/${name}/asChart`).then((t) => JSON.parse(t).response);
   // newest 5-minute LMP file: named by interval ending, Central time; try the last few in case it isn't posted yet
   const lmpFile = async () => {
@@ -374,16 +390,65 @@ async function spp(now, prev) {
     snap: {demand: act.length ? act.at(-1)[1] : undefined, peak: fcv.length ? Math.max(...fcv) : undefined, mec: mec.length ? mec.at(-1)[1] : undefined}};
 }
 
-const SOURCES = {miso, nyiso, isone, caiso, ercot, spp};
+// ---------- EIA-930 (api.eia.gov v2): hourly, every balancing region, no prices; needs the EIA_KEY secret ----------
+// Times are UTC hour ENDING ("2026-12-19T05" = 04:00-05:00 UTC); stored as the hour's start.
+const EIA_FUEL = {COL: 'Coal', NG: 'Gas', NUC: 'Nuclear', OIL: 'Oil', WAT: 'Hydro', PS: 'Hydro', SUN: 'Solar', SNB: 'Solar',
+  WND: 'Wind', BAT: 'Battery', GEO: 'Other', OTH: 'Other', UNK: 'Other', OES: 'Other'};
+const EIA_FUELS = ['Nuclear', 'Coal', 'Oil', 'Gas', 'Hydro', 'Other', 'Battery', 'Wind', 'Solar'];
+const EIA_UA = {'User-Agent': 'grid-proxy/1.0 (+https://github.com/ejtastad/miso-grid)'};   // EIA refuses browser-like strings
+async function eiaGet(env, route, region, types, startMs) {
+  if (!env || !env.EIA_KEY) throw new Error('EIA_KEY secret is not set');
+  const q = new URLSearchParams({api_key: env.EIA_KEY, frequency: 'hourly', 'data[0]': 'value', 'facets[respondent][]': region,
+    start: new Date(startMs).toISOString().slice(0, 13), 'sort[0][column]': 'period', 'sort[0][direction]': 'asc', length: '5000'});
+  for (const t of types) q.append(route === 'region-data' ? 'facets[type][]' : 'facets[fueltype][]', t);
+  let r;
+  try { r = await fetch(`https://api.eia.gov/v2/electricity/rto/${route}/data/?${q}`, {headers: EIA_UA}); }
+  catch (e) { throw new Error(`EIA ${route}: network error`); }   // never put the URL (it holds the key) in an error
+  if (!r.ok) throw new Error(`EIA ${route}: HTTP ${r.status}`);
+  return (await r.json()).response.data;
+}
+const eiaT = (p) => Date.parse(p + ':00:00Z') - 3600000;
+function eiaSource(region) {
+  return async (now, prev, env) => {
+    const start = now - 36 * 3600000;
+    const [fuel, reg] = await Promise.all([eiaGet(env, 'fuel-type-data', region, [], start),
+      eiaGet(env, 'region-data', region, ['D', 'DF', 'TI'], start)]);
+    const by = new Map();
+    for (const r of fuel) {
+      const k = EIA_FUEL[r.fueltype], t = eiaT(r.period);
+      if (!k || isNaN(t) || r.value === null) continue;
+      if (!by.has(t)) by.set(t, Object.fromEntries(EIA_FUELS.map((f) => [f, 0])));
+      by.get(t)[k] += Math.max(0, +r.value || 0);
+    }
+    // the last 24 hours reported (EIA runs hours behind, so "today" may be nearly empty)
+    const times = [...by.keys()].sort((a, b) => a - b), last = times.at(-1);
+    const mix = times.filter((t) => t > last - 24 * 3600000).map((t) => [t, ...EIA_FUELS.map((f) => r1(by.get(t)[f] / 1000))]);
+    const ser = (type) => reg.filter((r) => r.type === type && r.value !== null).map((r) => [eiaT(r.period), +r.value]);
+    const d = ser('D'), df = ser('DF'), ti = ser('TI');
+    const from = mix.length ? mix[0][0] : now - 24 * 3600000;
+    const load = [...d.filter(([t]) => t >= from).map(([t, v]) => [t, r1(v / 1000), null]),
+      ...df.filter(([t]) => t >= from).map(([t, v]) => [t, null, r1(v / 1000)])].sort((a, b) => a[0] - b[0]);
+    const dfNext = df.filter(([t]) => t > (d.length ? d.at(-1)[0] : 0));
+    return {fuels: EIA_FUELS, mix, load, ws: null, hubs: [], mec: [], hourly: true,
+      snap: {demand: d.length ? d.at(-1)[1] : undefined, peak: df.length ? Math.max(...df.filter(([t]) => t >= from).map((q) => q[1])) : undefined,
+        flow: ti.length ? ti.at(-1)[1] : undefined, latest: last}};   // EIA's interchange: positive = net exports
+  };
+}
+
+const SOURCES = {miso, nyiso, isone, caiso, ercot, ...Object.fromEntries(Object.entries(EIA_GRIDS).map(([g, r]) => [g, eiaSource(r)]))};
 
 async function refresh(env, names) {
   const now = Date.now(), key = keyOf(names[0]);
   const prev = (await env.GRID.get(key, 'json')) || {grids: {}};
-  const res = await Promise.allSettled(names.map((g) => SOURCES[g](now, prev.grids[g])));
+  const res = await Promise.allSettled(names.map((g) => SOURCES[g](now, prev.grids[g], env)));
   const out = {at: now, grids: {}, errors: {}};
   res.forEach((r, i) => {
     const g = names[i];
-    if (r.status === 'fulfilled') out.grids[g] = {...r.value, at: now};
+    if (r.status === 'fulfilled') {
+      const {warn, ...v} = r.value;
+      out.grids[g] = {...v, at: now};
+      if (warn) out.errors[g] = String(warn).slice(0, 200);
+    }
     else {
       out.errors[g] = String(r.reason && r.reason.message || r.reason).slice(0, 200);
       if (prev.grids[g] && now - prev.grids[g].at < DAY) out.grids[g] = prev.grids[g];   // keep the last good data, marked by its own time

@@ -54,11 +54,29 @@ Energy-transition charts and a live MISO grid page.
   - The address bar keeps the view: #day=YYYY-MM-DD&vs=YYYY-MM-DD, #month=YYYY-MM&vs=YYYY,
     #month&vs=YYYY (past 30 days), #week, #month, #year.
 
-### Other grids: NYISO, ISO-NE, ERCOT, CAISO (worker/, Cloudflare Worker "grid-proxy")
-- The grid picker in the header (hidden until a proxy URL is set) switches the whole page; #grid=nyiso /
-  #grid=isone in the address. MISO is still read straight from MISO's API; the other grids come from the
-  proxy's /live/<grid> in one request. Other grids show Today only (no history yet), Eastern time, and
-  hide the wind/solar forecast card and missing tiles (NYISO has no net-imports figure).
+### Other grids (worker/, Cloudflare Worker "grid-proxy")
+- Picker: live every 5 minutes = MISO, NYISO, ISO-NE, ERCOT, CAISO; hourly from EIA = PJM, SPP, Southeast,
+  Carolinas, Florida, Tennessee Valley, Northwest, Southwest (GRIDS[id].eia). The address keeps grid + view:
+  #grid=nyiso&month=2026-07&vs=2025 (MISO has no grid= part). MISO is still read straight from MISO's API; the
+  other grids come from the proxy's /live/<grid> in one request. They hide the wind/solar forecast card and
+  missing tiles (NYISO has no net-imports figure); EIA grids also hide the price tile, hub prices and the
+  price line (GRIDS[id].nomarket = no wholesale market at all).
+- EIA live data (Worker, eiaSource): api.eia.gov/v2/electricity/rto/{fuel-type-data,region-data} with the
+  EIA_KEY Worker SECRET (set by the user with `wrangler secret put EIA_KEY`; never in the repo or page; never
+  put the request URL in an error, it holds the key). Respondents are EIA region codes (CENT, MIDA, SE, CAR,
+  FLA, TEN, NW, SW). api.eia.gov answers 403 to scripted requests from the user's Mac but works from
+  Cloudflare. Runs every 15 minutes (cron 1-59/15, one KV write each: 96/day, total 960 of the 1,000 free).
+- History for every grid but MISO: scripts/update_grid_history.py reads EIA's six-month EIA-930 BALANCE
+  files (www.eia.gov/electricity/gridmonitor/sixMonthFiles/EIA930_BALANCE_YYYY_{Jan_Jun,Jul_Dec}.csv; no key,
+  regenerated daily ~15:45 UTC, ~45 MB each; plain User-Agent) and writes the same shapes as MISO's:
+  docs/data/<grid>_history.json and docs/data/hourly/<grid>/YYYY-MM.json. ISOs match on the Balancing
+  Authority column, regions on the Region column; "(Adjusted)" net generation columns; hours where fewer
+  authorities reported than that month's median are dropped; only full 24-hour days are kept. Days are the
+  grid's local STANDARD time (GRIDS[id].std hours behind UTC, default 5; the page's estMs/marketDate use
+  STD). No prices yet (mec null). Normal runs rewrite the last 45 days; --all rebuilds from 2023 (~40 s).
+  Workflow .github/workflows/update-grid-history.yml, daily 16:37 UTC, concurrency group data-commit.
+- Fuel lists: other grids' history uses ALL_FUELS (9 fuels); live rows are filled to all 9 and GEN = fuels
+  used today or in the history (setGen).
 - Why a proxy: NYISO and ISO-NE send no CORS headers. Sources (all public, no keys):
   NYISO mis.nyiso.com/public/csv/{rtfuelmix,realtime(_zone),pal,isolf}/YYYYMMDD*.csv (Eastern prevailing
   time; realtime_zone also holds a 15-minute ADVISORY forecast past now, filtered out; LBMP = energy +
@@ -84,9 +102,8 @@ Energy-transition charts and a live MISO grid page.
   Measured on Cloudflare (wrangler tail): 4-11 ms per run, 25+ ms on the first run after a deploy; all
   finished "ok", so the 10 ms limit isn't enforced run by run. New cron schedules took ~10 minutes to start. Local runner without wrangler: node worker/dev/local.mjs 8787, page with
   ?proxy=http://127.0.0.1:8787 (honoured only on localhost). Deploy steps in worker/README.md.
-- Not built yet: PJM (needs a free Data Miner API key, kept as a Worker secret), history for the other
-  grids, and the regions without a market operator (Southeast, Northwest, Southwest: only EIA-930, hourly,
-  several hours behind, no prices; EIA's API needs a free key and blocks scripted requests from this Mac).
+- Not built yet: prices in the other grids' history (public archives: NYISO, ISO-NE, CAISO OASIS; ERCOT
+  needs an account; PJM needs its Data Miner key, which the user is requesting) and PJM's live 5-minute data.
 
 ### Daily history update (GitHub Actions)
 - .github/workflows/update-history.yml runs daily 12:41 UTC (and on demand). It runs

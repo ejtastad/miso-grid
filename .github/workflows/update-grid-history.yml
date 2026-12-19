@@ -1,0 +1,36 @@
+name: Update other grids' history
+
+on:
+  schedule:
+    - cron: "37 16 * * *"   # daily 16:37 UTC; EIA regenerates its EIA-930 six-month files around 15:45 UTC
+  workflow_dispatch:         # "Run workflow" button on the Actions tab
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data-commit         # don't race another data job's push
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/update_grid_history.py
+      - name: Commit if the data changed
+        run: |
+          paths="docs/data/*_history.json docs/data/hourly"
+          if git diff --quiet -- $paths && [ -z "$(git ls-files --others -- $paths)" ]; then
+            echo "No new history"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+            git add $paths
+            git commit -m "Update other grids' week/month/year history"
+            git pull --rebase
+            git push
+          fi

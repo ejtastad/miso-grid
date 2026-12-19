@@ -62,11 +62,23 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
 <header>
   <label class="gridpick" id="gridpick" hidden>Grid
     <select id="grid">
+      <optgroup label="Live, every 5 minutes">
       <option value="miso">MISO: Midwest and South</option>
       <option value="nyiso">NYISO: New York</option>
       <option value="isone">ISO-NE: New England</option>
       <option value="ercot">ERCOT: Texas</option>
       <option value="caiso">CAISO: California</option>
+      </optgroup>
+      <optgroup label="Hourly, from EIA (a few hours behind)">
+      <option value="pjm">PJM: Mid-Atlantic and Ohio Valley</option>
+      <option value="spp">SPP: Central Plains</option>
+      <option value="se">Southeast: Georgia and Alabama</option>
+      <option value="car">Carolinas</option>
+      <option value="fla">Florida</option>
+      <option value="ten">Tennessee Valley</option>
+      <option value="nw">Northwest and Rockies</option>
+      <option value="sw">Southwest: Arizona and New Mexico</option>
+      </optgroup>
     </select>
   </label>
   <h1 id="h1">MISO grid right now</h1>
@@ -83,9 +95,9 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
 </style>
 <section class="tiles" aria-label="Key figures">
   <div class="tile"><p class="k">Demand now</p><p class="v" id="t-demand">&mdash;</p><p class="s" id="t-peak">&nbsp;</p></div>
-  <div class="tile"><p class="k" id="t-wsk">Wind + solar share</p><p class="v" id="t-ws">&mdash;</p><p class="s">of generation, latest 5 minutes</p></div>
+  <div class="tile"><p class="k" id="t-wsk">Wind + solar share</p><p class="v" id="t-ws">&mdash;</p><p class="s" id="t-wss">of generation, latest 5 minutes</p></div>
   <div class="tile"><p class="k">Carbon-free share</p><p class="v" id="t-cf">&mdash;</p><p class="s" id="t-cfs">wind, solar and nuclear</p></div>
-  <div class="tile"><p class="k" id="t-meck">Marginal energy cost</p><p class="v" id="t-mec">&mdash;</p><p class="s">$ per MWh, real-time</p></div>
+  <div class="tile" id="t-mectile"><p class="k" id="t-meck">Marginal energy cost</p><p class="v" id="t-mec">&mdash;</p><p class="s">$ per MWh, real-time</p></div>
   <div class="tile" id="t-flowtile"><p class="k" id="t-flowk">Net imports</p><p class="v" id="t-flow">&mdash;</p><p class="s" id="t-flows">scheduled, from neighbors</p></div>
 </section>
 
@@ -195,7 +207,7 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
   </section>
   <section class="card" id="load">
     <h2>Demand: forecast vs actual</h2>
-    <p class="sub">Gigawatts today: actual every 5 minutes, forecast hourly</p>
+    <p class="sub" id="load-sub">Gigawatts today: actual every 5 minutes, forecast hourly</p>
     <ul class="legend">
       <li><i style="background:var(--ink)"></i>Actual</li><li><i class="dash" style="color:var(--mute)"></i>Forecast</li>
     </ul>
@@ -261,10 +273,34 @@ const GRIDS = {
     note: 'Solar is grid-scale only; California\'s large rooftop solar shows up as lower demand. California imports much of its power, not shown here.',
     source: 'CAISO\'s public data (<a href="https://www.caiso.com/todays-outlook">Today\'s Outlook</a> and <a href="https://oasis.caiso.com/">OASIS</a>): fuel mix, demand and forecast, and five-minute real-time hub prices'},
 };
+// hourly regions from EIA-930 (no prices): utilities report to EIA, which publishes a few hours later
+const EIA_SOURCE = 'the U.S. Energy Information Administration\'s Hourly Electric Grid Monitor (EIA-930, <a href="https://www.eia.gov/electricity/gridmonitor/">eia.gov</a>): hourly generation by fuel, demand, day-ahead demand forecast and net interchange, as reported by the region\'s utilities';
+for (const [id, o] of Object.entries({
+  pjm: {name: 'PJM', tz: 'America/New_York', tzName: 'Eastern', region: '13 states from New Jersey to Illinois, plus Washington, D.C.',
+    note: 'PJM runs a market with real-time prices; they\'ll be added once this site has access to PJM\'s data feed.'},
+  spp: {name: 'SPP', tz: 'America/Chicago', tzName: 'Central', region: '14 states from North Dakota to the Texas Panhandle', fuelNames: {Other: 'Other'},
+    note: 'SPP runs a market with real-time prices, but its site doesn\'t answer this site\'s proxy, so this view uses EIA\'s hourly data.'},
+  se: {name: 'Southeast', poss: 'the Southeast\'s', tz: 'America/New_York', tzName: 'Eastern', region: 'Georgia, Alabama and parts of Mississippi and the Florida Panhandle (Southern Company and its neighbors)'},
+  car: {name: 'Carolinas', poss: 'the Carolinas\'', tz: 'America/New_York', tzName: 'Eastern', region: 'North and South Carolina (Duke Energy, Santee Cooper, Dominion Energy South Carolina)'},
+  fla: {name: 'Florida', tz: 'America/New_York', tzName: 'Eastern', region: 'most of Florida'},
+  ten: {name: 'Tennessee Valley', poss: 'the Tennessee Valley\'s', tz: 'America/Chicago', tzName: 'Central', region: 'Tennessee and parts of six neighboring states (TVA)'},
+  nw: {name: 'Northwest', poss: 'the Northwest\'s', tz: 'America/Los_Angeles', tzName: 'Pacific', region: 'the Pacific Northwest, the northern Rockies and Nevada (many utilities, no single market operator)'},
+  sw: {name: 'Southwest', poss: 'the Southwest\'s', tz: 'America/Phoenix', tzName: 'Arizona', region: 'Arizona, New Mexico and the far west of Texas'},
+})) GRIDS[id] = {hubWord: 'zone', eia: true, from: 'EIA', source: EIA_SOURCE, ...o};
+for (const [id, h] of Object.entries({ercot: 6, spp: 6, ten: 6, caiso: 8, nw: 8, sw: 7})) GRIDS[id].std = h;
+for (const id of ['se', 'car', 'fla', 'ten', 'nw', 'sw']) GRIDS[id].nomarket = true;
 let GRID = GRIDS[window.__grid] && (window.__grid === 'miso' || PROXY) ? window.__grid : 'miso';
 const G = () => GRIDS[GRID];
+// the history's days run midnight to midnight in the grid's STANDARD time (MISO: Eastern Standard), hours behind UTC
+let STD = G().std || 5;
 const MISO_GEN = ['Nuclear', 'Coal', 'Gas', 'Other', 'Battery', 'Wind', 'Solar'];
-let GEN = MISO_GEN;   // bottom to top; for proxy grids, the fuels in today's data
+let GEN = MISO_GEN;   // bottom to top; for other grids, the fuels in today's data or the history
+const ALL_FUELS = ['Nuclear', 'Coal', 'Oil', 'Gas', 'Hydro', 'Other', 'Battery', 'Wind', 'Solar'];
+let usedLive = new Set(), usedHist = new Set();
+function setGen() {
+  GEN = GRID === 'miso' ? MISO_GEN : ALL_FUELS.filter((k) => usedLive.has(k) || usedHist.has(k));
+  if (!GEN.length) GEN = ALL_FUELS;   // nothing loaded yet (or the live feed is down): every fuel, until the data narrows it
+}
 const COL = {Nuclear: 'var(--nuc)', Coal: 'var(--coal)', Oil: 'var(--oil)', Gas: 'var(--gas)', Hydro: 'var(--hyd)', Other: 'var(--oth)', Battery: 'var(--bat)', Wind: 'var(--wind)', Solar: 'var(--sol)'};
 const fuelName = (k) => (G().fuelNames && G().fuelNames[k]) || k;
 const CAT = {'Natural Gas': 'Gas', 'Battery Storage': 'Battery'};
@@ -283,8 +319,9 @@ const $ = (id) => document.getElementById(id);
 const num = (v) => (v === null || v === undefined || v === '' ? null : +String(v).replace(/[$,]/g, ''));
 const MON = {Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11};
 
-// MISO times are Eastern Standard Time all year (UTC-5). Return UTC milliseconds.
-function estMs(y, mo, d, h, mi) { return Date.UTC(y, mo, d, h + 5, mi); }
+// MISO times are Eastern Standard Time all year (UTC-5); other grids' history days use their own standard time (STD).
+// Return UTC milliseconds.
+function estMs(y, mo, d, h, mi) { return Date.UTC(y, mo, d, h + STD, mi); }
 function parseUS(s) { // "2026-12-11 3:20:00 PM"
   const m = /(\d{4})-(\d{2})-(\d{2}) (\d{1,2}):(\d{2}):\d{2} (AM|PM)/.exec(s || '');
   if (!m) return null;
@@ -313,7 +350,7 @@ function fail(el, what) {
   el.replaceChildren();
   const p = document.createElement('p');
   p.className = loadedOnce ? 'err' : 'sub';
-  p.textContent = loadedOnce ? `Couldn't load ${what} from ${G().name}. It will retry in 5 minutes.` : 'Loading…';
+  p.textContent = loadedOnce ? `Couldn't load ${what} from ${G().from || G().name}. It will retry in 5 minutes.` : 'Loading…';
   el.append(p);
 }
 function axes(svg, x, y, W, H, m, tickFmt, yTicks, tickVals, yFmt) {
@@ -350,7 +387,7 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const ymd = (s) => s.split('-').map(Number);
 const hourOf = (s, i) => { const [y, mo, d] = ymd(s); return new Date(estMs(y, mo - 1, d, i, 0)); };
 const noonOf = (s) => hourOf(s, 12);
-const marketDate = (t) => new Date(+t - 5 * 3600000).toISOString().slice(0, 10);
+const marketDate = (t) => new Date(+t - STD * 3600000).toISOString().slice(0, 10);
 const todayEst = () => marketDate(Date.now());
 const addDays = (s, n) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const yearBefore = (s) => { const [y, mo, d] = ymd(s); return new Date(Date.UTC(y - 1, mo - 1, d, 12)).toISOString().slice(0, 10); };
@@ -394,12 +431,13 @@ function mixRows() {
 // (5-minute when live5, else averaged into hours so it lines up with another day)
 const monthCache = {};
 function getMonth(mo) {
-  if (!monthCache[mo]) {
-    monthCache[mo] = fetch(`data/hourly/${mo}.json`, {cache: 'no-cache'})
+  const key = GRID + ':' + mo;
+  if (!monthCache[key]) {
+    monthCache[key] = fetch(`data/hourly/${GRID === 'miso' ? '' : GRID + '/'}${mo}.json`, {cache: 'no-cache'})
       .then((r) => (r.ok ? r.json() : null)).catch(() => null)
-      .then((d) => { if (!d) delete monthCache[mo]; return d; });
+      .then((d) => { if (!d) delete monthCache[key]; return d; });
   }
-  return monthCache[mo];
+  return monthCache[key];
 }
 async function dayData(s, live5) {
   if (s === todayEst()) {
@@ -510,7 +548,7 @@ function stackChart(el, data, o = {}) {
       const q = mec.length ? mec[d3.bisectCenter(mecTimes, +r.t)] : null;
       const price = q && Math.abs(q.t - r.t) <= (kind === 'live' ? 450000 : 1000) ? q.v : null;
       const pdiv = tip.append('div');
-      pdiv.append('b').text(`${kind === 'day' ? 'Avg. marginal energy cost' : mecName()}: ${price === null ? '—' : usd(price) + '/MWh'}`);
+      if (G().eia && !mec.length) pdiv.remove(); else pdiv.append('b').text(`${kind === 'day' ? 'Avg. marginal energy cost' : mecName()}: ${price === null ? '—' : usd(price) + '/MWh'}`);
       if (price !== null && r.ms === 1) pdiv.append('span').text(' (preliminary)');
       for (const k of [...GEN].reverse()) tip.append('div').text(`${fuelName(k)}: ${r[k].toFixed(1)} GW (${Math.round(r[k] / tot * 100)}%)`);
       if (o.onPick && lastPointer === 'mouse') tip.append('div').style('color', 'var(--mute)').text('Click to see this day');
@@ -528,13 +566,15 @@ function message(el, text, isErr) {
 function drawMix() {
   if ((loadedOnce || state.mix) && needsMec() && !state.mecToday && !state.mecErr && !mecBusy) loadMec();
   $('daybar').hidden = period !== 'day';
+  // the price line's legend entry, only where the view has prices (other grids' history has none yet)
+  $('mix-legend').firstElementChild.hidden = GRID !== 'miso' && (G().eia || (period !== 'today' && !(period === 'day' && !cmpOn && dayA === todayEst())));
   $('monthbar').hidden = period !== 'month';
   if (period === 'day') return drawDay();
   if (period === 'month') return drawMonth();
   ++drawTok;
   const el = $('c-mix'), data = mixRows();
-  $('mix-title').textContent = PERIODS[period].title;
-  $('mix-sub').textContent = PERIODS[period].sub.replace('Central time', G().tzName + ' time');
+  $('mix-title').textContent = G().eia && period === 'today' ? 'Generation by source, last 24 hours reported' : PERIODS[period].title;
+  $('mix-sub').textContent = subOf(period);
   if (!data || !data.rows.length) {
     $('mix-note').textContent = '';
     if (period === 'today') return fail(el, 'the fuel mix');
@@ -545,15 +585,34 @@ function drawMix() {
     onPick: period === 'today' ? null : (r) => openDay(marketDate(r.t)),
     label: `Stacked area chart of ${G().name} generation by source, ${PERIODS[period].title.replace('Generation by source', '').replace(/^, /, '').trim()}, with a line for the marginal energy cost`,
   });
+  if (GRID !== 'miso' && data.kind !== 'live') { $('mix-note').textContent = histNote(data.kind === 'hour' ? 'Hourly' : 'Daily'); return; }
   let note = MEC_DEF_() + ' ';
+  if (G().eia) {
+    const age = data.rows.length ? Math.round((Date.now() - data.rows.at(-1).t) / 3600000) : null;
+    $('mix-note').textContent = `Hourly data that ${G().poss || G().name + '\'s'} utilities report to EIA, which publishes it a few hours later${age !== null ? ` (the latest hour is ${age} hours ago)` : ''}. No wholesale prices: ${G().note || 'this region has no market operator that publishes them.'}`;
+    return;
+  }
   if (data.kind === 'live') note += (G().mecDef ? '' : 'Real-time prices every 5 minutes.') + (G().note ? ' ' + G().note : '');
   else note += `${data.kind === 'hour' ? 'Hourly' : 'Daily average'} real-time prices; prices for the last few days are preliminary. Week, month and year come from MISO's daily market reports and end yesterday.`;
   if (!data.mec.length && data.kind === 'live') note = state.mecErr || GRID !== 'miso' ? `Couldn't load today's ${mecName().toLowerCase()} from ${G().name}. It will retry in 5 minutes.` : 'Loading today\'s marginal energy cost…';
   $('mix-note').textContent = note + spikeNote(info);
 }
 
+// other grids' history: EIA-930 (no prices yet)
+const PRICE_NOTE = () => (G().nomarket ? ' This region has no wholesale market, so there are no prices.' : ' The history has no prices yet.');
+function histNote(what) {
+  return `${what} averages from EIA's hourly grid data (EIA-930), as ${G().eia ? (G().poss || G().name + '\'s') + ' utilities report' : G().name + ' reports'} it; days run midnight to midnight ${G().tzName} standard time and end a day or two ago.${PRICE_NOTE()}`;
+}
+function subOf(p) {
+  if (G().eia && p === 'today') return `Hourly, ${G().tzName} time. Point at the chart for exact values.`;
+  return PERIODS[p].sub.replace('Central time', G().tzName + ' time');
+}
 function dayNote(days) {
   const live = days.some((d) => d.kind === 'live');
+  if (GRID !== 'miso') {
+    const past = days.some((d) => d.kind === 'dayh' && !d.partial);
+    return (live ? 'Today is live. ' : '') + (past ? histNote('Past days are hourly') : PRICE_NOTE().trim());
+  }
   let s = live ? 'Today is live, every 5 minutes. ' : '';
   if (days.some((d) => d.kind === 'dayh' && !d.partial)) s += 'Past days are hourly averages from MISO\'s daily market reports. ';
   s += 'MISO\'s day runs midnight to midnight Eastern time, so in winter it starts at 11 PM Central the evening before. ' + MEC_DEF_();
@@ -576,16 +635,16 @@ async function drawDay() {
   if (!cmpOn) {
     const isToday = dayA === todayEst();
     $('mix-title').textContent = isToday ? 'Generation by source today' : `Generation by source, ${longDate(dayA)}`;
-    $('mix-sub').textContent = isToday ? PERIODS.today.sub : PERIODS.day.sub;
+    $('mix-sub').textContent = subOf(isToday ? 'today' : 'day');
     const a = await dayData(dayA, true);
     if (tok !== drawTok) return;
     if (!a || a.rows.length < 2) return dayMissing(el, [dayA]);
-    const info = stackChart(el, a, {label: `Stacked area chart of MISO generation by source on ${longDate(dayA)}, with a line for the marginal energy cost`});
+    const info = stackChart(el, a, {label: `Stacked area chart of ${G().name} generation by source on ${longDate(dayA)}, with a line for the marginal energy cost`});
     $('mix-note').textContent = dayNote([a]) + spikeNote(info);
     return;
   }
   $('mix-title').textContent = `${longDate(dayA)} compared with ${longDate(dayB)}`;
-  $('mix-sub').textContent = 'Hourly averages, Central time, on the same scales. Point at a chart for exact values.';
+  $('mix-sub').textContent = `Hourly averages, ${G().tzName} time, on the same scales. Point at a chart for exact values.`;
   const [a, b] = await Promise.all([dayData(dayA), dayData(dayB)]);
   if (tok !== drawTok) return;
   if (!a || !b || !a.rows.length || !b.rows.length) return dayMissing(el, [(!a || !a.rows.length) && dayA, (!b || !b.rows.length) && dayB].filter(Boolean));
@@ -615,6 +674,12 @@ function drawPair(el, a, b, o) {
   const mi = prices.length ? mecDomain(prices) : null;
   [a, b].forEach((d, k) => stackChart(boxes[k], d, {H: 250, gwMax, mecInfo: mi, ...o.chart(d)}));
 
+  if (!mi && GRID !== 'miso') {
+    const tb = el$('div', 'cmpbox');
+    tb.append(el$('h3', '', 'Side by side'), cmpTable(a, b, {unit: o.unit, nameA: o.names[0], nameB: o.names[1]}));
+    el.append(tb);
+    return mi;
+  }
   const ov = el$('div', 'cmpbox'), lg = el$('ul', 'legend');
   const la = el$('li', 'mec'); la.append(el$('i', 'mecl'), o.names[0]);
   const lb = el$('li'), ib = el$('i', 'dash'); ib.style.color = 'var(--mute)'; lb.append(ib, o.names[1]);
@@ -803,6 +868,7 @@ function compareYears(a) {   // earlier years with data for the same dates, newe
   return out;
 }
 function monthNote(ds) {
+  if (GRID !== 'miso') return histNote('Daily') + ' The history starts January 1, 2023.';
   let s = 'Daily averages from MISO\'s daily market reports, which start January 1, 2023. ' + MEC_DEF_();
   if (ds.some((d) => d.rows.some((r) => r.ms === 1))) s += ' Prices for the last few days are preliminary.';
   return s;
@@ -814,7 +880,7 @@ function drawMonth() {
   if (!state.hist) {
     $('monthbar').hidden = true;
     $('mix-title').textContent = PERIODS.month.title;
-    $('mix-sub').textContent = PERIODS.month.sub;
+    $('mix-sub').textContent = subOf('month');
     $('mix-note').textContent = '';
     return message(el, state.histErr ? 'Couldn\'t load the history. It will retry in 5 minutes.' : 'Loading the history…', state.histErr);
   }
@@ -828,10 +894,10 @@ function drawMonth() {
   const what = monthA ? a.label + (a.partial ? ' so far' : '') : 'past 30 days';
   if (!monthCmp) {
     $('mix-title').textContent = monthA ? `Generation by source, ${what}` : PERIODS.month.title;
-    $('mix-sub').textContent = PERIODS.month.sub;
+    $('mix-sub').textContent = subOf('month');
     if (!a.rows.length) { $('mix-note').textContent = ''; return message(el, `No data for ${a.label}.`); }
     const info = stackChart(el, a, {span: 'month', dates: a.dates, calendar: a.calendar, onPick: (r) => openDay(r.date),
-      label: `Stacked area chart of MISO generation by source, ${what}, with a line for the marginal energy cost`});
+      label: `Stacked area chart of ${G().name} generation by source, ${what}, with a line for the marginal energy cost`});
     $('mix-note').textContent = monthNote([a]) + spikeNote(info);
     return;
   }
@@ -842,7 +908,7 @@ function drawMonth() {
   const mi = drawPair(el, a, b, {
     heads: [a.label + (a.partial ? ' (so far)' : ''), b.label], names: [a.short, b.short], unit: 'day',
     chart: (d) => ({span: 'month', dates: d.dates, calendar: d.calendar, onPick: (r) => openDay(r.date),
-      label: `Stacked area chart of MISO generation by source, ${d.label}`}),
+      label: `Stacked area chart of ${G().name} generation by source, ${d.label}`}),
     mecTitle: 'Average marginal energy cost by day, $/MWh', mec: daySlots(a, b),
   });
   $('mix-note').textContent = monthNote([a, b]) + (mi ? spikeNote(mi) : '');
@@ -905,13 +971,12 @@ function syncDayBar() {
 function writeHash() {
   let h = period === 'today' ? '' : period === 'day' ? `#day=${dayA}${cmpOn && dayB ? `&vs=${dayB}` : ''}`
     : period === 'month' ? `#month${monthA ? '=' + monthA : ''}${monthCmp && vsYear ? '&vs=' + vsYear : ''}` : `#${period}`;
-  if (GRID !== 'miso') h = `#grid=${GRID}`;   // other grids have only today so far
+  if (GRID !== 'miso') h = `#grid=${GRID}${h ? '&' + h.slice(1) : ''}`;
   if (location.hash !== h) history.replaceState(null, '', h || location.pathname + location.search);
 }
 function readHash() {
   const h = decodeURIComponent(location.hash.slice(1));
-  const q = new URLSearchParams(h.includes('=') ? h : '');
-  if (q.has('grid')) { period = 'today'; return readHashPeriodButtons(); }
+  const q = new URLSearchParams(h);
   if (ISO.test(q.get('day') || '')) {
     period = 'day'; dayA = q.get('day');
     cmpOn = ISO.test(q.get('vs') || '');
@@ -922,8 +987,7 @@ function readHash() {
     monthCmp = /^\d{4}$/.test(q.get('vs') || '');
     if (monthCmp) vsYear = +q.get('vs');
   } else {
-    period = PERIODS[h] ? h : 'today';
-    if (h === 'month') { monthA = ''; monthCmp = false; }
+    period = ['day', 'week', 'year'].find((k) => q.has(k)) || 'today';
   }
   readHashPeriodButtons();
 }
@@ -1064,13 +1128,22 @@ function loadMec() {
 // week / month / year: built each morning by a GitHub Action from MISO's daily market reports
 let histAt = 0, histBusy = null;
 function loadHistory() {
+  const g = GRID;
   histBusy ||= (async () => {
+    let h = null, err = false;
     try {
-      const r = await fetch('data/miso_history.json', {cache: 'no-cache'});
+      const r = await fetch(`data/${g}_history.json`, {cache: 'no-cache'});
       if (!r.ok) throw new Error('history ' + r.status);
-      state.hist = await r.json(); state.histErr = false; histAt = Date.now();
-    } catch (e) { console.warn('history', e); state.histErr = true; }
+      h = await r.json();
+    } catch (e) { console.warn('history', e); err = true; }
     finally { histBusy = null; }
+    if (g !== GRID) return;   // the grid changed while this loaded
+    if (h) { state.hist = h; histAt = Date.now(); }
+    state.histErr = err;
+    if (h && g !== 'miso') {
+      usedHist = new Set(h.fuels.filter((k, i) => h.daily.some((r) => r[1 + i] >= 0.01)));
+      setGen(); buildLegend();
+    }
     if (period !== 'today') drawMix();
   })();
   return histBusy;
@@ -1106,6 +1179,7 @@ function drawLines(el, rows, series, label, what) {
 
 function drawHubs() {
   const el = $('c-hubs'), rows = state.hubs;
+  if ($('hubs').hidden) return el.replaceChildren();   // EIA regions have no prices
   if (!rows) return fail(el, 'hub prices');
   const bh = 26, m = {t: 4, r: 64, b: 22, l: 92}, H = m.t + m.b + rows.length * bh;
   const {W, svg} = frame(el, H);
@@ -1127,12 +1201,14 @@ function drawText() {
   if (mx) {
     const r = mx.at(-1), tot = GEN.reduce((s, k) => s + r[k], 0), pct = (v) => `${(v / tot * 100).toFixed(1)}%`;
     let lead = GEN[0]; for (const k of GEN) if (r[k] > r[lead]) lead = k;
-    const leadName = lead === 'Gas' ? 'natural gas' : fuelName(lead).toLowerCase(), who = `${G().name}'s`;
+    const leadName = lead === 'Gas' ? 'natural gas' : fuelName(lead).toLowerCase(), who = G().poss || `${G().name}'s`;
     const lede = $('lede'); lede.replaceChildren();
     const b1 = document.createElement('b'); b1.textContent = pct(r.Wind);
     const b2 = document.createElement('b'); b2.textContent = pct(r[lead]);
-    if (lead === 'Wind') lede.append(`Wind is the largest source of ${who} power right now, at `, b1, '.');
-    else lede.append('Wind is making ', b1, ` of ${who} power right now; ${leadName} leads at `, b2, '.');
+    // EIA's hourly data is hours old, so say which hour instead of "right now"
+    const when = G().eia ? `in the latest hour reported (${fmtH.format(new Date(+r.t + 3600000))} ${G().tzName})` : 'right now';
+    if (lead === 'Wind') lede.append(`Wind is the largest source of ${who} power ${when}, at `, b1, '.');
+    else lede.append('Wind is making ', b1, ` of ${who} power ${when}; ${leadName} leads at `, b2, '.');
     const has = (k) => GEN.includes(k), v = (k) => (has(k) ? r[k] : 0);
     $('t-wsk').textContent = has('Solar') ? 'Wind + solar share' : 'Wind share';
     $('t-ws').textContent = pct(v('Wind') + v('Solar'));
@@ -1143,7 +1219,7 @@ function drawText() {
   $('t-flowtile').hidden = !!sn && sn.flow === undefined && GRID !== 'miso';
   if (sn) {
     if (sn.demand !== undefined) $('t-demand').textContent = `${(sn.demand / 1000).toFixed(1)} GW`;
-    if (sn.peak !== undefined) $('t-peak').textContent = `Forecast peak today ${(sn.peak / 1000).toFixed(1)} GW`;
+    if (sn.peak !== undefined) $('t-peak').textContent = `${G().eia ? 'Forecast peak, next day' : 'Forecast peak today'} ${(sn.peak / 1000).toFixed(1)} GW`;
     if (sn.mec !== undefined) $('t-mec').textContent = `$${sn.mec.toFixed(2)}`;
     if (sn.flow !== undefined) { $('t-flowk').textContent = sn.flow > 0 ? 'Net exports' : 'Net imports'; $('t-flow').textContent = `${(Math.abs(sn.flow) / 1000).toFixed(1)} GW`; }
   }
@@ -1172,8 +1248,8 @@ function load() {
 }
 const MAX_STALE = 20 * 60000;   // proxy data older than this marks the page as out of date
 function showUpdated(ok, partly) {
-  $('dot').classList.toggle('stale', !ok || partly || Date.now() - lastOk > MAX_STALE);
-  $('updated').textContent = lastOk ? `Updated ${fmtFull.format(lastOk)} ${G().tzName}${partly ? ' (some data unavailable)' : ''}` : `Could not reach ${G().name}; retrying`;
+  $('dot').classList.toggle('stale', !ok || partly || Date.now() - lastOk > (G().eia ? 12 * 3600000 : MAX_STALE));
+  $('updated').textContent = lastOk ? `${G().eia ? 'Latest hour reported to' : 'Updated'} ${fmtFull.format(lastOk)} ${G().tzName}${partly ? ' (some data unavailable)' : ''}` : `Could not reach ${G().from || G().name}; retrying`;
 }
 // one request returns everything for the grid; see worker/src/index.js for the shape
 async function loadProxy() {
@@ -1186,9 +1262,15 @@ async function loadProxy() {
   if (g !== GRID) return;
   loadedOnce = true;
   if (d) {
-    const used = d.fuels.filter((k, i) => d.mix.some((row) => row[i + 1] > 0));   // skip fuels with nothing today
-    GEN = used.length ? used : d.fuels;
-    const rows = d.mix.map(([t, ...v]) => { const o = {t: new Date(t)}; d.fuels.forEach((k, i) => { o[k] = v[i]; }); return o; });
+    usedLive = new Set(d.fuels.filter((k, i) => d.mix.some((row) => row[i + 1] > 0)));   // skip fuels with nothing today
+    if (!usedLive.size && !usedHist.size) usedLive = new Set(d.fuels);
+    setGen();
+    const rows = d.mix.map(([t, ...v]) => {
+      const o = {t: new Date(t)};
+      for (const k of ALL_FUELS) o[k] = 0;
+      d.fuels.forEach((k, i) => { o[k] = v[i]; });
+      return o;
+    });
     const med = d3.median(rows, totalOf);
     state.mix = rows.filter((r) => totalOf(r) > 0.6 * med);
     state.load = d.load.map(([t, a, f]) => ({t: new Date(t), a, f}));
@@ -1197,7 +1279,7 @@ async function loadProxy() {
     state.snap = d.snap;
     state.mecToday = d.mec.map(([t, v]) => ({t: new Date(t), v}));
     state.mecErr = !d.mec.length;
-    lastOk = new Date(d.at);
+    lastOk = d.hourly && d.snap.latest ? new Date(d.snap.latest + 3600000) : new Date(d.at);   // EIA: end of the latest hour
   }
   buildLegend();
   showUpdated(!!d, false);
@@ -1346,22 +1428,29 @@ function applyGrid() {
   $('gridpick').hidden = !PROXY;
   $('hubs-title').textContent = `Wholesale price at each ${g.hubWord}`;
   $('t-flows').textContent = miso ? 'scheduled, from neighbors' : 'measured, from neighbors';
+  $('t-wss').textContent = g.eia ? 'of generation, latest hour' : 'of generation, latest 5 minutes';
+  $('load-sub').textContent = g.eia ? 'Gigawatts, hourly: last 24 hours reported, and the day-ahead forecast'
+    : miso ? 'Gigawatts today: actual every 5 minutes, forecast hourly' : 'Gigawatts today: actual every 5 minutes, forecast hourly';
+  $('t-mectile').hidden = !!g.eia;
+  $('hubs').hidden = !!g.eia;
   $('map-title').textContent = `Power plants on the ${g.name} grid`;
-  $('mix').querySelector('.seg').hidden = !miso;   // history is MISO-only so far
   $('foot-miso').hidden = !miso;
   $('foot-grid').hidden = miso;
   if (!miso) {   // fixed text from GRIDS (ours, not from the data), so innerHTML is safe here
-    $('foot-grid').innerHTML = `Data: ${g.source}, collected every 5 minutes by this site's small proxy (a Cloudflare Worker), because ${g.name}'s site doesn't allow other pages to read its data directly. Times are ${g.tzName} time. Generation shares leave out imports and battery charging. ${g.name} runs the grid for ${g.region}. Power plant map: EIA Form 860M, refreshed weekly. Not affiliated with ${g.name}.`;
+    $('foot-grid').innerHTML = `Data: ${g.source}, collected ${g.eia ? 'every 15 minutes' : 'every 5 minutes'} by this site's small proxy (a Cloudflare Worker), ${g.eia ? 'which keeps EIA\'s access key private' : `because ${g.name}'s site doesn't allow other pages to read its data directly`}. Times are ${g.tzName} time. Generation shares leave out imports and battery charging. ${g.eia ? `This region covers ${g.region}.` : `${g.name} runs the grid for ${g.region}.`} Power plant map: EIA Form 860M, refreshed weekly. Not affiliated with ${g.eia ? 'EIA or the region\'s utilities' : g.name}.`;
   }
-  GEN = miso ? MISO_GEN : (state.mix ? GEN : []);   // proxy grids: set from the data when it arrives
+  setGen();   // other grids: set from the data when it arrives
   buildLegend();
 }
 function setGrid(g) {
   if (!GRIDS[g] || g === GRID) return;
   GRID = g;
+  STD = G().std || 5;
   setTZ(G().tz);
-  for (const k of ['mix', 'ws', 'load', 'hubs', 'snap', 'mecToday', 'mecErr']) delete state[k];
-  if (g === 'miso') restoreMec(); else period = 'today';
+  for (const k of ['mix', 'ws', 'load', 'hubs', 'snap', 'mecToday', 'mecErr', 'hist', 'histErr']) delete state[k];
+  usedLive = new Set(); usedHist = new Set(); histAt = 0;
+  if (g === 'miso') restoreMec();
+  if (dayA) dayA = clampDay(dayA); if (dayB) dayB = clampDay(dayB);
   readHashPeriodButtons();
   loadedOnce = false; lastOk = null;
   $('lede').textContent = 'Loading the latest numbers…';
@@ -1373,6 +1462,7 @@ function setGrid(g) {
   drawAll();
   if (mapWanted) { mapData = mapData && {s: mapData.s}; $('c-map').replaceChildren(); loadMap(); }
   load();
+  if (period !== 'today') loadHistory();
 }
 $('grid').addEventListener('change', (e) => setGrid(e.target.value));
 applyGrid();
