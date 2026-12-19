@@ -92,7 +92,8 @@ Energy-transition charts and a live MISO grid page.
   takes the newest generator file that is really posted (EIA sometimes lists a link before the file
   exists; the script checks for an .xlsx zip signature), filters by Balancing Authority Code (MISO, NYIS,
   ISNE, PJM) and writes docs/data/<grid>_plants.json. The workflow commits only if a file changed.
-  EIA blocks requests from this Mac (403); run it on GitHub. The page hides the map if a grid's file is missing.
+  EIA answers 403 to browser-like User-Agents ("Mozilla/5.0 ..."), so the script sends a plain tool name.
+  The page hides the map if a grid's file is missing.
 - EIA publishes 860M monthly, so most weekly runs change nothing.
 
 ### Deploy

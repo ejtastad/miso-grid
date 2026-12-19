@@ -13,7 +13,7 @@ import pandas as pd
 PAGE = "https://www.eia.gov/electricity/data/eia860m/"
 GRIDS = {"miso": "MISO", "nyiso": "NYIS", "isone": "ISNE", "pjm": "PJM"}   # grid -> EIA balancing authority code
 OUT = {k: Path(f"docs/data/{k}_plants.json") for k in GRIDS}
-UA = {"User-Agent": "Mozilla/5.0 (miso-grid map updater)"}
+UA = {"User-Agent": "miso-grid-map-updater/1.0 (+https://github.com/ejtastad/miso-grid)"}   # EIA refuses browser-like strings (403)
 FUELS = ["Coal", "Natural gas", "Nuclear", "Wind", "Solar", "Hydro", "Storage", "Oil, biomass & other"]
 COAL = {"BIT", "SUB", "LIG", "RC", "PC", "SGC", "WC", "ANT"}
 GAS = {"NG", "OG", "BFG"}
