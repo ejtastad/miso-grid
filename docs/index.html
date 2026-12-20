@@ -269,6 +269,22 @@ footer a{color:inherit}
   <p id="foot-miso">Data: MISO's public real-time data (<a href="https://public-api.misoenergy.org/">public-api.misoenergy.org</a>), fetched by your browser each time the page refreshes. MISO reports in Eastern Standard Time; times here are shown in Central time. Generation shares leave out imports and battery charging. Day, week, month and year views and their prices: MISO's daily market reports (real-time generation fuel mix and real-time LMPs) since January 1, 2023, added each morning. MISO is the grid operator for 15 central U.S. states from Minnesota to Louisiana, plus Manitoba. Power plant map: EIA Form 860M (Preliminary Monthly Electric Generator Inventory), refreshed weekly. Not affiliated with MISO.</p>
 </footer>
 </main>
+<style>
+.tile,.card{-webkit-touch-callout:none}
+.pressing{outline:2px solid var(--wind);outline-offset:3px;transition:outline-offset .5s ease}
+#snap{border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);padding:16px 18px;max-width:min(92vw,520px);box-shadow:0 10px 40px rgba(0,0,0,.35)}
+#snap::backdrop{background:rgba(0,0,0,.45)}
+#snap p{margin:0 0 10px;font-size:16px;font-weight:500}
+#snap img{display:block;max-width:100%;max-height:50vh;margin:0 auto 14px;border:1px solid var(--line);border-radius:8px}
+#snap .row{display:flex;justify-content:flex-end;gap:10px}
+#snap .go{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.snapcap{margin:12px 0 0;font-size:12px;color:var(--mute)}
+</style>
+<dialog id="snap" aria-labelledby="snap-q">
+  <p id="snap-q">Download this as an image?</p>
+  <img id="snap-img" alt="Preview of the image">
+  <div class="row"><button type="button" id="snap-no">Cancel</button><button type="button" class="go" id="snap-yes">Download</button></div>
+</dialog>
 
 <script src="vendor/d3-7.9.0.min.js" integrity="sha512-vc58qvvBdrDR4etbxMdlTt4GBQk1qjvyORR2nrsPsFPyrs+/u5c3+1Ct6upOgdZoIl7eq6k3a1UPDSNAQi/32A=="></script>
 <script>
@@ -1678,6 +1694,82 @@ document.addEventListener('visibilitychange', () => {
 $('c-map').style.minHeight = mapHeight($('c-map').clientWidth || 800) + 'px';
 const mapIO = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { mapIO.disconnect(); loadMap(); } }, {rootMargin: '800px 0px'});
 mapIO.observe($('c-map'));
+// ---------- long-press a tile or card to save it as a PNG (html-to-image, self-hosted, loaded on first use) ----------
+let h2i = null;
+function loadH2i() {
+  h2i ||= new Promise((ok, no) => {
+    const sc = document.createElement('script');
+    sc.src = 'vendor/html-to-image-1.11.13.min.js';
+    sc.integrity = 'sha384-Tha/42qsYmpYmQ07pX+nJzkKumO0BzKJxK/uzVc7xyBQxVCUgQBhQIG8L7vXK+9C';
+    sc.onload = () => ok(window.htmlToImage); sc.onerror = () => { h2i = null; no(new Error('image library')); };
+    document.head.append(sc);
+  });
+  return h2i;
+}
+async function snapshot(el) {
+  const lib = await loadH2i();
+  // a caption so the image says what and when, wherever it ends up
+  const cap = el$('p', 'snapcap', `${G().title || G().name + ' grid'} · ${$('updated').textContent} · ejtastad.github.io/miso-grid`);
+  el.append(cap);
+  try {
+    const bg = getComputedStyle(document.body).backgroundColor;
+    return await lib.toBlob(el, {pixelRatio: el.classList.contains('tile') ? 3 : 2, backgroundColor: bg,
+      filter: (n) => !(n.classList && (n.classList.contains('seg') || n.classList.contains('tip') || n.classList.contains('step')))});
+  } finally { cap.remove(); }
+}
+const snapName = (el) => {
+  const head = (el.querySelector('h2, .k') || {}).textContent || 'tile';
+  return `${GRID}-${head.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50)}-${todayEst()}.png`;
+};
+let press = null, pressFired = false, snapJob = null;
+function cancelPress() { if (press) { clearTimeout(press.timer); press.el.classList.remove('pressing'); press = null; } }
+document.addEventListener('pointerdown', (e) => {
+  pressFired = false;   // a touch long press may end without a click
+  if (e.button > 0 || e.target.closest('button, select, input, label, a, dialog')) return;
+  const el = e.target.closest('.tile, section.card');
+  if (!el) return;
+  cancelPress();
+  press = {el, x: e.clientX, y: e.clientY, timer: setTimeout(() => {
+    const t = el; cancelPress(); pressFired = true;
+    for (const tip of t.querySelectorAll('.tip')) tip.style.display = 'none';
+    askSnap(t);
+  }, 600)};
+  setTimeout(() => press && press.el === el && el.classList.add('pressing'), 150);
+});
+document.addEventListener('pointermove', (e) => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) cancelPress(); });
+for (const ev of ['pointerup', 'pointercancel', 'scroll']) document.addEventListener(ev, cancelPress, true);
+// the click that ends a long press must not also open a day or a grid; touch long-press menus stay closed on tiles and cards
+document.addEventListener('click', (e) => { if (pressFired) { pressFired = false; e.stopPropagation(); e.preventDefault(); } }, true);
+document.addEventListener('contextmenu', (e) => { if (e.target.closest('.tile, section.card') && (press || pressFired)) e.preventDefault(); });
+function askSnap(el) {
+  const d = $('snap'), img = $('snap-img');
+  $('snap-q').textContent = 'Making the image…'; img.hidden = true; $('snap-yes').disabled = true;
+  d.showModal();
+  const name = snapName(el);
+  snapJob = snapshot(el).then((blob) => {
+    if (img.src) URL.revokeObjectURL(img.src);
+    img.src = URL.createObjectURL(blob); img.hidden = false;
+    $('snap-q').textContent = 'Download this as an image?'; $('snap-yes').disabled = false;
+    return {blob, name};
+  }, (err) => { console.warn('snapshot', err); $('snap-q').textContent = 'Couldn\'t make the image.'; return null; });
+}
+$('snap-no').addEventListener('click', () => $('snap').close());
+$('snap').addEventListener('click', (e) => { if (e.target === $('snap')) $('snap').close(); });   // backdrop
+$('snap-yes').addEventListener('click', async () => {
+  const r = await snapJob;
+  if (!r) return;
+  const file = new File([r.blob], r.name, {type: 'image/png'});
+  // phones: the share sheet has "Save Image"; elsewhere, a plain download
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare && navigator.canShare({files: [file]})) {
+    try { await navigator.share({files: [file]}); $('snap').close(); return; }
+    catch (err) { if (err.name === 'AbortError') return; }
+  }
+  const a = el$('a'); a.href = URL.createObjectURL(r.blob); a.download = r.name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  $('snap').close();
+});
+
 load();
 if (period !== 'today') loadHistory();   // otherwise it is fetched right after the live data
 setInterval(load, 5 * 60 * 1000);

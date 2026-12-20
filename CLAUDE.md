@@ -8,7 +8,7 @@ Energy-transition charts and a live MISO grid page.
 - Endpoints used: FuelMix/Today, WindSolar/GetCombined, RealTimeTotalLoad,
   MarketPricing/GetExAnteLmp, Snapshot.
 - MISO timestamps are Eastern Standard Time all year (UTC-5); the page shows Central time.
-- Self-hosts d3 7.9.0 (docs/vendor/, ISC license; the same bytes as cdnjs, SRI hash kept) and Fira Sans
+- Self-hosts d3 7.9.0 (docs/vendor/, ISC license; the same bytes as cdnjs, SRI hash kept) and html-to-image 1.11.13 (MIT, loaded only for a long-press save) and Fira Sans
   400/500/700, latin subset (docs/fonts/, OFL). The only outside origin is MISO's API (preconnected).
 - Performance (measured 2026-12-18 with headless Chrome, phone profile = 4x CPU, 9 Mbps):
   - Today's price line needs MISO's whole-day ex-post file (~9 MB gzipped, ~40 MB of JSON by evening).
@@ -134,6 +134,13 @@ Energy-transition charts and a live MISO grid page.
   ?proxy=http://127.0.0.1:8787 (honoured only on localhost). Deploy steps in worker/README.md.
 - Not built yet: PJM's live 5-minute data and prices (needs its Data Miner key, which the user is
   requesting), ERCOT history prices (account), SPP prices (portal blocks Cloudflare).
+
+### Save as image (long press)
+- Long-pressing (600 ms, mouse or touch) any .tile or section.card opens a dialog with a preview and "Download";
+  docs/vendor/html-to-image-1.11.13.min.js (MIT, from npm, SRI sha384 in the loader) is loaded on first use only.
+  The image gets a caption (grid, data time, site address); .seg/.step/.tip are left out. Touch devices with
+  navigator.share get the share sheet (Save Image), others a plain download. The click that ends a long press is
+  swallowed so it doesn't also open a day or a grid.
 
 ### Daily history update (GitHub Actions)
 - .github/workflows/update-history.yml runs daily 12:41 UTC (and on demand). It runs
