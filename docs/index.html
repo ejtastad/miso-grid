@@ -130,6 +130,8 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
 .seg button{border:0;border-radius:0;min-height:34px;padding:5px 13px;background:var(--panel);color:var(--mute)}
 .seg button+button{border-left:1px solid var(--line)}
 .seg button[aria-pressed="true"]{background:var(--ink);color:var(--panel)}
+.ctrls{display:flex;flex-wrap:wrap;gap:8px}
+#useg button{min-width:44px;padding:5px 10px}
 .legend i.mecl{height:0;width:18px;border-top:3px solid var(--ink);border-radius:2px;vertical-align:3px;outline:2px solid var(--panel)}
 .legend li.mec{color:var(--ink)}
 .legend .ptog{display:inline-flex;align-items:center;gap:0;cursor:pointer;user-select:none}
@@ -171,8 +173,13 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
       <h2 id="mix-title">Generation by source today</h2>
       <p class="sub" id="mix-sub">Every 5 minutes, Central time. Point at the chart for exact values.</p>
     </div>
-    <div class="seg" role="group" aria-label="Time period">
-      <button type="button" data-p="today" aria-pressed="true">Today</button><button type="button" data-p="day" aria-pressed="false">Day</button><button type="button" data-p="week" aria-pressed="false">Week</button><button type="button" data-p="month" aria-pressed="false">Month</button><button type="button" data-p="year" aria-pressed="false">Year</button>
+    <div class="ctrls">
+      <div class="seg" id="useg" role="group" aria-label="Show as">
+        <button type="button" data-u="gw" aria-pressed="true" aria-label="Gigawatts">GW</button><button type="button" data-u="pct" aria-pressed="false" aria-label="Percent share">%</button>
+      </div>
+      <div class="seg" id="pseg" role="group" aria-label="Time period">
+        <button type="button" data-p="today" aria-pressed="true">Today</button><button type="button" data-p="day" aria-pressed="false">Day</button><button type="button" data-p="week" aria-pressed="false">Week</button><button type="button" data-p="month" aria-pressed="false">Month</button><button type="button" data-p="year" aria-pressed="false">Year</button>
+      </div>
     </div>
   </div>
   <div class="daybar" id="daybar" hidden>
@@ -429,7 +436,9 @@ function placeTip(tip, x, W, top) {
 
 // ---------- generation chart: today (live), one day or two compared (data/hourly/),
 // ---------- week / month / year (data/miso_history.json) ----------
-const PRICE_KEY = 'miso-grid:price';
+const PRICE_KEY = 'miso-grid:price', UNIT_KEY = 'miso-grid:units';
+// generation chart in gigawatts or as each source's share of the total (remembered on this device)
+let sharePct = (() => { try { return localStorage.getItem(UNIT_KEY) === 'pct'; } catch (e) { return false; } })();
 let showPrice = (() => { try { return localStorage.getItem(PRICE_KEY) !== 'off'; } catch (e) { return true; } })();
 let period = 'today', dayA = null, dayB = null, cmpOn = false, drawTok = 0, lastPointer = 'mouse';
 const usd = (v) => (v < 0 ? `−$${(-v).toFixed(2)}` : `$${v.toFixed(2)}`);
@@ -556,12 +565,15 @@ function stackChart(el, data, o = {}) {
   const priced = showPrice && (o.mecInfo !== undefined ? !!o.mecInfo : mec.length > 0);
   const H = o.H || 310, m = {t: 22, r: priced ? 46 : 14, b: 24, l: 34};
   const {W, svg, tip} = frame(el, H);
-  svg.attr('aria-label', o.label || `Stacked area chart of ${G().name} generation by source, with a line for the marginal energy cost`);
-  const st = d3.stack().keys(GEN)(rows);
+  svg.attr('aria-label', (o.label || `Stacked area chart of ${G().name} generation by source, with a line for the marginal energy cost`) + (sharePct ? ', as percent shares' : ''));
+  const stk = d3.stack().keys(GEN);
+  if (sharePct) stk.offset(d3.stackOffsetExpand);   // each moment's mix fills 0-100%
+  const st = stk(rows);
   const xdom = o.dates ? [noonOf(o.dates[0]), noonOf(o.dates.at(-1))]
     : kind === 'dayh' ? [hourOf(data.date, 0), hourOf(data.date, 23)] : d3.extent(rows, (r) => r.t);
   const x = d3.scaleUtc().domain(xdom).range([m.l, W - m.r]);
-  const y = d3.scaleLinear().domain([0, o.gwMax || d3.max(st.at(-1), (p) => p[1]) * 1.05]).nice().range([H - m.b, m.t]);
+  const y = d3.scaleLinear().domain(sharePct ? [0, 1] : [0, o.gwMax || d3.max(st.at(-1), (p) => p[1]) * 1.05]).range([H - m.b, m.t]);
+  if (!sharePct) y.nice();
 
   // x ticks: hours for a day; one per day for the week; every few days for a month; month starts for a year
   let tickVals = null, tickFmt = (t) => fmtH.format(t);
@@ -582,10 +594,10 @@ function stackChart(el, data, o = {}) {
     tickVals = starts.filter((r, i) => (starts.length - 1 - i) % k === 0).map((r) => r.t);
     tickFmt = (t) => (fmtMon.format(t) === 'Jan' ? fmtMY.format(t) : fmtMon.format(t));
   }
-  axes(svg, x, y, W, H, m, tickFmt, 5, tickVals);
+  axes(svg, x, y, W, H, m, tickFmt, sharePct ? 4 : 5, tickVals, sharePct ? d3.format('.0%') : null);
   svg.append('g').selectAll('path').data(st).join('path').attr('fill', (s) => COL[s.key] || 'var(--oth)')
-    .attr('d', d3.area().x((p) => x(p.data.t)).y0((p) => y(p[0])).y1((p) => y(p[1])));
-  svg.append('text').attr('x', m.l - 6).attr('y', 11).attr('text-anchor', 'end').text('GW');
+    .attr('d', d3.area().defined((p) => !isNaN(p[1])).x((p) => x(p.data.t)).y0((p) => y(p[0])).y1((p) => y(p[1])));
+  if (!sharePct) svg.append('text').attr('x', m.l - 6).attr('y', 11).attr('text-anchor', 'end').text('GW');
 
   let info = null;
   if (mec.length) {
@@ -617,7 +629,8 @@ function stackChart(el, data, o = {}) {
       const pdiv = tip.append('div');
       if (!mec.length && (G().eia || !showPrice)) pdiv.remove(); else pdiv.append('b').text(`${kind === 'day' ? 'Avg. marginal energy cost' : mecName()}: ${price === null ? '—' : usd(price) + '/MWh'}`);
       if (price !== null && r.ms === 1) pdiv.append('span').text(' (preliminary)');
-      for (const k of [...GEN].reverse()) tip.append('div').text(`${fuelName(k)}: ${r[k].toFixed(1)} GW (${Math.round(r[k] / tot * 100)}%)`);
+      for (const k of [...GEN].reverse()) tip.append('div').text(sharePct ? `${fuelName(k)}: ${(r[k] / tot * 100).toFixed(1)}% (${r[k].toFixed(1)} GW)`
+        : `${fuelName(k)}: ${r[k].toFixed(1)} GW (${Math.round(r[k] / tot * 100)}%)`);
       if (o.onPick && lastPointer === 'mouse') tip.append('div').style('color', 'var(--mute)').text('Click to see this day');
       placeTip(tip, x(r.t), W, m.t);
     })
@@ -1064,11 +1077,11 @@ function readHash() {
   readHashPeriodButtons();
 }
 function readHashPeriodButtons() {
-  for (const o of document.querySelectorAll('#mix .seg button')) o.setAttribute('aria-pressed', String(o.dataset.p === period));
+  for (const o of document.querySelectorAll('#pseg button')) o.setAttribute('aria-pressed', String(o.dataset.p === period));
 }
 function setPeriod(p) {
   period = p;
-  for (const o of document.querySelectorAll('#mix .seg button')) o.setAttribute('aria-pressed', String(o.dataset.p === p));
+  for (const o of document.querySelectorAll('#pseg button')) o.setAttribute('aria-pressed', String(o.dataset.p === p));
   if (p === 'day' && !dayA) dayA = lastDay();
   writeHash();
   drawMix();
@@ -1082,7 +1095,14 @@ function setDay(which, s) {
   writeHash();
   drawMix();
 }
-for (const b of document.querySelectorAll('#mix .seg button')) b.addEventListener('click', () => setPeriod(b.dataset.p));
+for (const b of document.querySelectorAll('#pseg button')) b.addEventListener('click', () => setPeriod(b.dataset.p));
+function syncUnits() { for (const o of document.querySelectorAll('#useg button')) o.setAttribute('aria-pressed', String((o.dataset.u === 'pct') === sharePct)); }
+for (const b of document.querySelectorAll('#useg button')) b.addEventListener('click', () => {
+  sharePct = b.dataset.u === 'pct';
+  try { localStorage.setItem(UNIT_KEY, sharePct ? 'pct' : 'gw'); } catch (e) { /* private mode */ }
+  syncUnits(); drawMix();
+});
+syncUnits();
 $('day-a').addEventListener('change', (e) => setDay('a', e.target.value));
 $('day-b').addEventListener('change', (e) => setDay('b', e.target.value));
 $('day-a-prev').addEventListener('click', () => setDay('a', addDays(dayA, -1)));

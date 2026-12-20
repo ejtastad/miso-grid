@@ -140,6 +140,11 @@ Energy-transition charts and a live MISO grid page.
   stackChart drops the line, axis, tooltip price and right margin; drawPair skips the price overlay (table stays);
   needsMec() is false, so MISO's ~9 MB today price file isn't fetched until it's switched back on.
 
+### GW / % switch
+- #useg (next to the period buttons, #pseg) switches the generation chart between gigawatts and each source's
+  share (`sharePct`, localStorage miso-grid:units = gw|pct): stackChart stacks with d3.stackOffsetExpand, y 0-100%,
+  tooltip leads with the share. Applies to every view and both charts of a comparison; the price line is unchanged.
+
 ### Save as image (long press)
 - Long-pressing (600 ms, mouse or touch) any .tile or section.card opens a dialog with a preview and "Download";
   docs/vendor/html-to-image-1.11.13.min.js (MIT, from npm, SRI sha384 in the loader) is loaded on first use only.
