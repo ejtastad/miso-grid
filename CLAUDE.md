@@ -135,6 +135,11 @@ Energy-transition charts and a live MISO grid page.
 - Not built yet: PJM's live 5-minute data and prices (needs its Data Miner key, which the user is
   requesting), ERCOT history prices (account), SPP prices (portal blocks Cloudflare).
 
+### Price line toggle
+- The legend's price entry is a checkbox (buildLegend, `showPrice`, localStorage miso-grid:price = on|off). Off:
+  stackChart drops the line, axis, tooltip price and right margin; drawPair skips the price overlay (table stays);
+  needsMec() is false, so MISO's ~9 MB today price file isn't fetched until it's switched back on.
+
 ### Save as image (long press)
 - Long-pressing (600 ms, mouse or touch) any .tile or section.card opens a dialog with a preview and "Download";
   docs/vendor/html-to-image-1.11.13.min.js (MIT, from npm, SRI sha384 in the loader) is loaded on first use only.

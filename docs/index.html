@@ -132,6 +132,12 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
 .seg button[aria-pressed="true"]{background:var(--ink);color:var(--panel)}
 .legend i.mecl{height:0;width:18px;border-top:3px solid var(--ink);border-radius:2px;vertical-align:3px;outline:2px solid var(--panel)}
 .legend li.mec{color:var(--ink)}
+.legend .ptog{display:inline-flex;align-items:center;gap:0;cursor:pointer;user-select:none}
+.legend .ptog input{width:16px;height:16px;margin:0 7px 0 0;accent-color:var(--ink);cursor:pointer}
+.legend li.mec.off{color:var(--mute)}
+.legend li.mec.off i.mecl{opacity:.35}
+.snapping .legend li.mec.off{display:none!important}
+.snapping .legend .ptog input{display:none!important}
 .chart .mec-halo{fill:none;stroke:var(--panel);stroke-width:5.5;stroke-linejoin:round;stroke-linecap:round;opacity:.92}
 .chart .mec-line{fill:none;stroke:var(--ink);stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round}
 .chart .mec-axis text{fill:var(--ink)}
@@ -423,6 +429,8 @@ function placeTip(tip, x, W, top) {
 
 // ---------- generation chart: today (live), one day or two compared (data/hourly/),
 // ---------- week / month / year (data/miso_history.json) ----------
+const PRICE_KEY = 'miso-grid:price';
+let showPrice = (() => { try { return localStorage.getItem(PRICE_KEY) !== 'off'; } catch (e) { return true; } })();
 let period = 'today', dayA = null, dayB = null, cmpOn = false, drawTok = 0, lastPointer = 'mouse';
 const usd = (v) => (v < 0 ? `−$${(-v).toFixed(2)}` : `$${v.toFixed(2)}`);
 const usdTick = (v) => (v < 0 ? `−$${-v}` : `$${v}`);
@@ -543,9 +551,9 @@ function spikeNote(info) {
 // stacked generation by fuel with the marginal energy cost on its own axis, drawn on top.
 // o: {H, gwMax, mecInfo (shared price range), span ('month' | 'year'), onPick, label}
 function stackChart(el, data, o = {}) {
-  const {rows, mec, kind} = data;
+  const {rows, kind} = data, mec = showPrice ? data.mec : [];   // the price toggle in the legend
   // the right margin holds the price axis; without prices it only needs room for the last date label
-  const priced = o.mecInfo !== undefined ? !!o.mecInfo : mec.length > 0;
+  const priced = showPrice && (o.mecInfo !== undefined ? !!o.mecInfo : mec.length > 0);
   const H = o.H || 310, m = {t: 22, r: priced ? 46 : 14, b: 24, l: 34};
   const {W, svg, tip} = frame(el, H);
   svg.attr('aria-label', o.label || `Stacked area chart of ${G().name} generation by source, with a line for the marginal energy cost`);
@@ -607,7 +615,7 @@ function stackChart(el, data, o = {}) {
       const q = mec.length ? mec[d3.bisectCenter(mecTimes, +r.t)] : null;
       const price = q && Math.abs(q.t - r.t) <= (kind === 'live' ? 450000 : 1000) ? q.v : null;
       const pdiv = tip.append('div');
-      if (G().eia && !mec.length) pdiv.remove(); else pdiv.append('b').text(`${kind === 'day' ? 'Avg. marginal energy cost' : mecName()}: ${price === null ? '—' : usd(price) + '/MWh'}`);
+      if (!mec.length && (G().eia || !showPrice)) pdiv.remove(); else pdiv.append('b').text(`${kind === 'day' ? 'Avg. marginal energy cost' : mecName()}: ${price === null ? '—' : usd(price) + '/MWh'}`);
       if (price !== null && r.ms === 1) pdiv.append('span').text(' (preliminary)');
       for (const k of [...GEN].reverse()) tip.append('div').text(`${fuelName(k)}: ${r[k].toFixed(1)} GW (${Math.round(r[k] / tot * 100)}%)`);
       if (o.onPick && lastPointer === 'mouse') tip.append('div').style('color', 'var(--mute)').text('Click to see this day');
@@ -654,7 +662,9 @@ function drawMix() {
   }
   if (data.kind === 'live') note += (G().mecDef ? '' : 'Real-time prices every 5 minutes.') + (G().note ? ' ' + G().note : '');
   else note += `${data.kind === 'hour' ? 'Hourly' : 'Daily average'} real-time prices; prices for the last few days are preliminary. Week, month and year come from MISO's daily market reports and end yesterday.`;
-  if (!data.mec.length && data.kind === 'live') note = state.mecErr || GRID !== 'miso' ? `Couldn't load today's ${mecName().toLowerCase()} from ${G().name}. It will retry in 5 minutes.` : 'Loading today\'s marginal energy cost…';
+  if (!showPrice) note = (data.kind === 'live' ? (G().note ? G().note + ' ' : '') : 'Week, month and year come from MISO\'s daily market reports and end yesterday. ')
+    + 'The price line is switched off; tick it in the legend to show it.';
+  else if (!data.mec.length && data.kind === 'live') note = state.mecErr || GRID !== 'miso' ? `Couldn't load today's ${mecName().toLowerCase()} from ${G().name}. It will retry in 5 minutes.` : 'Loading today\'s marginal energy cost…';
   $('mix-note').textContent = note + spikeNote(info);
 }
 
@@ -733,10 +743,10 @@ function drawPair(el, a, b, o) {
   el.append(grid);
   const gwMax = d3.max([a, b], (d) => d3.max(d.rows, totalOf)) * 1.05;
   const prices = [...a.mec, ...b.mec].map((p) => p.v);
-  const mi = prices.length ? mecDomain(prices) : null;
+  const mi = showPrice && prices.length ? mecDomain(prices) : null;
   [a, b].forEach((d, k) => stackChart(boxes[k], d, {H: 250, gwMax, mecInfo: mi, ...o.chart(d)}));
 
-  if (!mi && GRID !== 'miso') {
+  if (!mi) {   // no prices, or the price line is switched off
     const tb = el$('div', 'cmpbox');
     tb.append(el$('h3', '', 'Side by side'), cmpTable(a, b, {unit: o.unit, nameA: o.names[0], nameB: o.names[1]}));
     el.append(tb);
@@ -1139,7 +1149,7 @@ async function mecCurrent() {
   return row ? mecPoint(row[h.indexOf('INTERVAL')], row[h.indexOf('LMP')], row[h.indexOf('MLC')], row[h.indexOf('MCC')]) : null;
 }
 // the price line is drawn only on the Today chart and on the Day view of today
-const needsMec = () => GRID === 'miso' && (period === 'today' || (period === 'day' && [dayA, cmpOn && dayB].includes(todayEst())));
+const needsMec = () => showPrice && GRID === 'miso' && (period === 'today' || (period === 'day' && [dayA, cmpOn && dayB].includes(todayEst())));
 // the day's points (a few KB) are kept in this browser, so a reload within ~10 minutes needs only the small
 // "Current" feed instead of the whole day again, and a later visit shows the line at once while it refreshes
 const MEC_KEY = 'miso-grid:mec-today';
@@ -1438,7 +1448,18 @@ async function loadProxy() {
 }
 function buildLegend() {
   const ul = $('mix-legend'), mec = ul.firstElementChild;
-  mec.replaceChildren(el$('i', 'mecl'), `${mecName()}, $/MWh (right axis)`);
+  // the price line's legend entry is also its on/off switch (remembered on this device)
+  const lab = el$('label', 'ptog'), cb = el$('input');
+  cb.type = 'checkbox'; cb.checked = showPrice; cb.setAttribute('aria-label', `Show the ${mecName().toLowerCase()} line`);
+  cb.addEventListener('change', () => {
+    showPrice = cb.checked;
+    try { localStorage.setItem(PRICE_KEY, showPrice ? 'on' : 'off'); } catch (e) { /* private mode */ }
+    mec.classList.toggle('off', !showPrice);
+    drawMix();
+  });
+  lab.append(cb, el$('i', 'mecl'), `${mecName()}, $/MWh (right axis)`);
+  mec.replaceChildren(lab);
+  mec.classList.toggle('off', !showPrice);
   $('t-meck').textContent = mecName();
   ul.replaceChildren(mec);
   for (const k of [...GEN].reverse()) {
