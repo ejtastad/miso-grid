@@ -1738,6 +1738,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 document.addEventListener('pointermove', (e) => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) cancelPress(); });
 for (const ev of ['pointerup', 'pointercancel', 'scroll']) document.addEventListener(ev, cancelPress, true);
+document.addEventListener('pointerup', () => { if (pressFired) setTimeout(() => { pressFired = false; }, 400); }, true);   // only the click right after
 // the click that ends a long press must not also open a day or a grid; touch long-press menus stay closed on tiles and cards
 document.addEventListener('click', (e) => { if (pressFired) { pressFired = false; e.stopPropagation(); e.preventDefault(); } }, true);
 document.addEventListener('contextmenu', (e) => { if (e.target.closest('.tile, section.card') && (press || pressFired)) e.preventDefault(); });
