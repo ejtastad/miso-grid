@@ -58,12 +58,14 @@ header .meta #updated{color:var(--ink)}
 .dot.stale{background:var(--red)}
 button{font:inherit;font-size:14px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:6px 12px;min-height:36px;cursor:pointer}
 button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
-.gridpick{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:14px;color:var(--mute)}
-.gridpick select{font:inherit;font-size:15px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:36px;padding:4px 8px;color-scheme:light dark}
+.gridpick{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:14px 0 0;font-size:15px;font-weight:500;color:var(--mute)}
+.gridpick select{font:inherit;font-size:17px;font-weight:500;color:var(--ink);background:var(--panel);border:2px solid var(--wind);border-radius:10px;min-height:44px;padding:6px 10px;max-width:100%;cursor:pointer;color-scheme:light dark}
+.gridpick select:hover{background:var(--grid)}
 .gridpick select:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
 </style>
 <header>
-  <label class="gridpick" id="gridpick" hidden>Grid
+  <h1 id="h1">MISO grid right now</h1>
+  <label class="gridpick" id="gridpick" hidden>Switch grid
     <select id="grid">
       <option value="all">All grids: the Lower 48 states</option>
       <optgroup label="Live, every 5 minutes">
@@ -85,19 +87,20 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
       </optgroup>
     </select>
   </label>
-  <h1 id="h1">MISO grid right now</h1>
   <p class="lede" id="lede">Loading the latest numbers&hellip;</p>
   <p class="meta"><span><span class="dot" id="dot"></span><span id="updated">Connecting</span></span><span id="cadence">Refreshes every 5 minutes</span><button id="refresh" type="button">Refresh now</button></p>
 </header>
 
 <style>
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.hint{margin:-6px 0 -8px;font-size:13.5px;color:var(--mute)}
 @media (max-width:560px){.tiles{grid-template-columns:1fr 1fr;gap:10px}.tile{padding:12px 13px}}
 .tile{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
 .tile .k{margin:0;font-size:13px;color:var(--mute)}
 .tile .v{margin:2px 0 0;font-size:clamp(25px,6.5vw,32px);font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15}
 .tile .s{margin:2px 0 0;font-size:13px;color:var(--mute)}
 </style>
+<p class="hint" id="hint">Tip: press and hold any tile, chart or map to save it as an image.</p>
 <section class="tiles" aria-label="Key figures">
   <div class="tile"><p class="k" id="t-demk">Demand now</p><p class="v" id="t-demand">&mdash;</p><p class="s" id="t-peak">&nbsp;</p></div>
   <div class="tile"><p class="k" id="t-wsk">Wind + solar share</p><p class="v" id="t-ws">&mdash;</p><p class="s" id="t-wss">of generation, latest 5 minutes</p></div>
