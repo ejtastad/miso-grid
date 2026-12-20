@@ -412,20 +412,32 @@ async function eiaGet(env, route, region, types, startMs) {
   return (await r.json()).response.data;
 }
 const eiaT = (p) => Date.parse(p + ':00:00Z') - 3600000;
+// CAISO (respondent CISO) reports its batteries to EIA as "other" (OTH; its BAT is empty): about +8 GW in the evening,
+// -10 GW charging at midday. In sums that include it (US48, region CAL) its OTH is moved from Other to Battery.
+async function cisoBattery(env, startMs) {
+  const rows = await eiaGet(env, 'fuel-type-data', 'CISO', ['OTH'], startMs);
+  return new Map(rows.filter((r) => r.value !== null).map((r) => [eiaT(r.period), +r.value || 0]));
+}
+// add one EIA row to an hour's fuel sums; bat = CAISO's battery MW that hour when the row's sum includes CAISO
+function addFuel(m, r, bat) {
+  const v = +r.value || 0;
+  if (r.fueltype === 'OTH' && bat !== undefined) { m.Other += Math.max(0, v - bat); m.Battery += Math.max(0, bat); }
+  else m[EIA_FUEL[r.fueltype]] += Math.max(0, v);
+}
 function eiaSource(region) {
   const one = eiaOne(region);
   if (region !== 'US48') return one;
   // Lower 48: also each region's mix in the latest hour every region has reported
   return async (now, prev, env) => {
-    const d = await one(now, prev, env);
-    const fuel = await eiaGet(env, 'fuel-type-data', Object.values(EIA_REGIONS), [], (d.snap.latest || now) - 6 * 3600000);
+    const d = await one(now, prev, env), from = (d.snap.latest || now) - 6 * 3600000;
+    const [fuel, cb] = await Promise.all([eiaGet(env, 'fuel-type-data', Object.values(EIA_REGIONS), [], from), cisoBattery(env, from)]);
     const by = new Map();   // t -> region -> fuel sums
     for (const r of fuel) {
       const k = EIA_FUEL[r.fueltype], t = eiaT(r.period);
       if (!k || isNaN(t) || r.value === null) continue;
       if (!by.has(t)) by.set(t, {});
       const m = by.get(t); m[r.respondent] ||= Object.fromEntries(EIA_FUELS.map((f) => [f, 0]));
-      m[r.respondent][k] += Math.max(0, +r.value || 0);
+      addFuel(m[r.respondent], r, r.respondent === 'CAL' ? cb.get(t) : undefined);
     }
     const n = Object.keys(EIA_REGIONS).length;
     const t = [...by.keys()].filter((t) => Object.keys(by.get(t)).length === n).sort((a, b) => a - b).at(-1);
@@ -438,14 +450,14 @@ function eiaSource(region) {
 function eiaOne(region) {
   return async (now, prev, env) => {
     const start = now - 36 * 3600000;
-    const [fuel, reg] = await Promise.all([eiaGet(env, 'fuel-type-data', region, [], start),
-      eiaGet(env, 'region-data', region, ['D', 'DF', 'TI'], start)]);
+    const [fuel, reg, cb] = await Promise.all([eiaGet(env, 'fuel-type-data', region, [], start),
+      eiaGet(env, 'region-data', region, ['D', 'DF', 'TI'], start), region === 'US48' ? cisoBattery(env, start) : null]);
     const by = new Map();
     for (const r of fuel) {
       const k = EIA_FUEL[r.fueltype], t = eiaT(r.period);
       if (!k || isNaN(t) || r.value === null) continue;
       if (!by.has(t)) by.set(t, Object.fromEntries(EIA_FUELS.map((f) => [f, 0])));
-      by.get(t)[k] += Math.max(0, +r.value || 0);
+      addFuel(by.get(t), r, cb ? cb.get(t) : undefined);
     }
     // the last 24 hours reported (EIA runs hours behind, so "today" may be nearly empty)
     const times = [...by.keys()].sort((a, b) => a - b), last = times.at(-1);

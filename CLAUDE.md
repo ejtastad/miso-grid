@@ -74,6 +74,13 @@ Energy-transition charts and a live MISO grid page.
   authorities reported than that month's median are dropped; only full 24-hour days are kept. Days are the
   grid's local STANDARD time (GRIDS[id].std hours behind UTC, default 5; the page's estMs/marketDate use
   STD). Normal runs rewrite the last 45 days (keeping prices already filled); --all rebuilds from 2023.
+  CAISO (BA CISO) reports its batteries to EIA as "Other Fuel Sources" (its Battery Storage column is empty; checked
+  against CAISO's own outlook/history/YYYYMMDD/fuelsource.csv: 2026-12-14 hour by hour, 2025-08-20 and 2023-11-15 daily
+  averages match; no biomass or geothermal in it; EIA has CISO geothermal only from 2025-12-16, before that none), so
+  OTHER_IS_BATTERY maps that column to Battery; the Worker does the same for US48 and region CAL (cisoBattery: CISO's
+  OTH moved to Battery). Every other authority reports batteries as Battery, but only from EIA's 2024 H2 files on;
+  before that EIA had no battery columns, so other grids' batteries are in Other until mid-2024. Battery = net
+  discharge per hour (charging is dropped, like every source's negatives).
 - History prices (fill_prices, same script; ms 2 = all 24 hours, 1 = partial, retried 10 days): NYISO
   mis.nyiso.com/public/csv/rtlbmp/YYYYMM01rtlbmp_zone_csv.zip (hourly integrated RT, Eastern prevailing hour
   beginning, MEC = median over 11 zones of LBMP - losses + congestion); ISO-NE www.iso-ne.com/histRpts/rt-lmp/

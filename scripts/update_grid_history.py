@@ -61,6 +61,9 @@ SRC = [("from Coal", "Coal"), ("from Natural Gas", "Gas"), ("from Nuclear", "Nuc
        ("from Solar with", "Solar"), ("from Wind with", "Wind"), ("from Battery", "Battery"),
        ("from Other Energy Storage", "Battery"), ("from Unknown Energy Storage", "Battery"),
        ("from Geothermal", "Other"), ("from Other Fuel", "Other"), ("from Unknown Fuel", "Other")]
+# CAISO reports its batteries to EIA as "Other Fuel Sources" (its Battery Storage column is empty; the hourly values
+# match CAISO's own battery figures, +8 GW in the evening, -10 GW charging at midday); every other authority uses Battery
+OTHER_IS_BATTERY = {"CISO"}
 
 
 # ---------- prices: {date: {hour index: mec}} in the grid's standard time ----------
@@ -222,7 +225,7 @@ def read_file(text, acc):
             if fuel is None and "Wind" in name:
                 fuel = "Wind"
             if fuel:
-                cols.append((i, fuel))
+                cols.append((i, fuel, "from Other Fuel" in name))
     want = {}
     for g, (kind, code, _) in GRIDS.items():
         want.setdefault((kind, code), []).append(g)
@@ -234,10 +237,11 @@ def read_file(text, acc):
         t = datetime.strptime(row[utc_i], "%m/%d/%Y %I:%M:%S %p").replace(tzinfo=timezone.utc)
         vals = defaultdict(float)
         seen = False
-        for i, fuel in cols:
+        bat = row[ba_i] in OTHER_IS_BATTERY
+        for i, fuel, other in cols:
             v = num(row[i])
             if v is not None:
-                vals[fuel] += v
+                vals["Battery" if bat and other else fuel] += v
                 seen = True
         if not seen:
             continue
