@@ -94,7 +94,17 @@ Energy-transition charts and a live MISO grid page.
   docs/data/all_history.json (+ `regions` averages for week / 30 days / 365 days) and docs/data/hourly/all/
   YYYY-MM.json (+ `regions` = each region's daily average). The page's "Each region's generation" card
   (drawRegions) shows the period the main chart shows, GW or shares; clicking a region opens it (touch: its name).
-  No plant map and no prices for `all`. `--only all` rebuilds just this.
+  No prices for `all`. `--only all` rebuilds just this.
+  Map for `all` (loadRegionMap/drawRegionMap, moved under the main chart): docs/data/regions.json = EIA-930
+  balancing-authority areas from Esri's public "Balancing_Authorities_Summary" FeatureServer/31 (fields
+  balancing_authority_code, eia_region; the old HIFLD Control Areas host is gone), built once with mapshaper:
+  drop overlapping marketers/generation-only BAs (SEPA SPA GRID AVRN DEAA YAD GWA WWA HST DOPD CHPD GCPD),
+  -clean overlap-rule=max-area, -dissolve eia_region, -clean gap-fill-area=40000km2, -clip us-states, -simplify 8%,
+  -filter-islands min-area=300km2 (~42 KB). Shaded by wind + solar share for the charts' period (regLast from
+  drawRegions); click opens the grid (touch: tap twice).
+- EIA grids' header (2026-12-19, user: "right now" is misleading for 18-hour-old data): h1 "<name> grid" + "Recent
+  hours, as reported to EIA", lede in the past tense naming the hour, "Data through … (N hours ago)", the stale dot
+  only after 30 hours. Lede for every grid: biggest source, then wind and solar.
 - Fuel lists: other grids' history uses ALL_FUELS (9 fuels); live rows are filled to all 9 and GEN = fuels
   used today or in the history (setGen).
 - Why a proxy: NYISO and ISO-NE send no CORS headers. Sources (all public, no keys):

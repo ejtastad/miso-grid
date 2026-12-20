@@ -48,9 +48,12 @@ main{max-width:1180px;margin:0 auto;padding:28px 18px 40px;display:grid;gap:18px
 <main>
 <style>
 header h1{font-size:clamp(32px,5vw,50px);line-height:1.05;margin:0;font-weight:700;letter-spacing:-.01em}
-header .lede{font-size:clamp(18px,2.3vw,22px);margin:10px 0 0;max-width:46ch;min-height:3em}
-header .lede b{color:var(--wind)}
-header .meta{margin:8px 0 0;color:var(--mute);font-size:14px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}
+header h1 .when{display:block;font-size:.5em;font-weight:500;color:var(--mute);letter-spacing:0;margin-top:4px}
+header .lede{font-size:clamp(18px,2.3vw,21px);line-height:1.45;margin:14px 0 0;max-width:52ch;min-height:2.9em}
+header .lede b{font-weight:700}
+header .lede .ws{color:var(--wind)}
+header .meta{margin:10px 0 0;color:var(--mute);font-size:14.5px;display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}
+header .meta #updated{color:var(--ink)}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bat);margin-right:6px;vertical-align:1px}
 .dot.stale{background:var(--red)}
 button{font:inherit;font-size:14px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:6px 12px;min-height:36px;cursor:pointer}
@@ -70,7 +73,7 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
       <option value="ercot">ERCOT: Texas</option>
       <option value="caiso">CAISO: California</option>
       </optgroup>
-      <optgroup label="Hourly, from EIA (a few hours behind)">
+      <optgroup label="Hourly, from EIA (about half a day behind)">
       <option value="pjm">PJM: Mid-Atlantic and Ohio Valley</option>
       <option value="spp">SPP: Central Plains</option>
       <option value="se">Southeast: Georgia and Alabama</option>
@@ -84,18 +87,19 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
   </label>
   <h1 id="h1">MISO grid right now</h1>
   <p class="lede" id="lede">Loading the latest numbers&hellip;</p>
-  <p class="meta"><span><span class="dot" id="dot"></span><span id="updated">Connecting</span></span><span>Refreshes every 5 minutes</span><button id="refresh" type="button">Refresh now</button></p>
+  <p class="meta"><span><span class="dot" id="dot"></span><span id="updated">Connecting</span></span><span id="cadence">Refreshes every 5 minutes</span><button id="refresh" type="button">Refresh now</button></p>
 </header>
 
 <style>
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+@media (max-width:560px){.tiles{grid-template-columns:1fr 1fr;gap:10px}.tile{padding:12px 13px}}
 .tile{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
 .tile .k{margin:0;font-size:13px;color:var(--mute)}
-.tile .v{margin:2px 0 0;font-size:32px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15}
+.tile .v{margin:2px 0 0;font-size:clamp(25px,6.5vw,32px);font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15}
 .tile .s{margin:2px 0 0;font-size:13px;color:var(--mute)}
 </style>
 <section class="tiles" aria-label="Key figures">
-  <div class="tile"><p class="k">Demand now</p><p class="v" id="t-demand">&mdash;</p><p class="s" id="t-peak">&nbsp;</p></div>
+  <div class="tile"><p class="k" id="t-demk">Demand now</p><p class="v" id="t-demand">&mdash;</p><p class="s" id="t-peak">&nbsp;</p></div>
   <div class="tile"><p class="k" id="t-wsk">Wind + solar share</p><p class="v" id="t-ws">&mdash;</p><p class="s" id="t-wss">of generation, latest 5 minutes</p></div>
   <div class="tile"><p class="k">Carbon-free share</p><p class="v" id="t-cf">&mdash;</p><p class="s" id="t-cfs">wind, solar and nuclear</p></div>
   <div class="tile" id="t-mectile"><p class="k" id="t-meck">Marginal energy cost</p><p class="v" id="t-mec">&mdash;</p><p class="s">$ per MWh, real-time</p></div>
@@ -242,6 +246,11 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
 #c-map svg .st{fill:var(--grid);stroke:var(--mute);stroke-opacity:.55;stroke-width:.8}
 #c-map svg .pl{stroke:var(--panel);stroke-width:.4;fill-opacity:.85}
 #c-map svg .pl:hover{stroke:var(--ink);stroke-width:1.2}
+#c-map svg .rg{stroke:var(--panel);stroke-opacity:1;stroke-width:2.4;stroke-linejoin:round;cursor:pointer}
+#c-map svg .rg:hover,#c-map svg .rg.on{stroke:var(--ink);stroke-width:2.6}
+#c-map svg .st-thin{fill:none;stroke:var(--mute);stroke-opacity:.3;stroke-width:.5;stroke-dasharray:2 2;pointer-events:none}
+#c-map svg .rl{fill:var(--ink);font-size:12.5px;font-weight:500;paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round;pointer-events:none}
+.maplegend .ramp{display:inline-block;width:120px;height:10px;border-radius:2px;vertical-align:-1px;margin:0 6px}
 .maplegend li b{font-weight:500;color:var(--ink)}
 </style>
 <section class="card" id="plants">
@@ -611,7 +620,7 @@ function drawMix() {
   let note = MEC_DEF_() + ' ';
   if (G().eia) {
     const age = data.rows.length ? Math.round((Date.now() - data.rows.at(-1).t) / 3600000) : null;
-    $('mix-note').textContent = `Hourly data that ${G().poss || G().name + '\'s'} utilities report to EIA, which publishes it a few hours later${age !== null ? ` (the latest hour is ${age} hours ago)` : ''}. No wholesale prices: ${G().note || 'this region has no market operator that publishes them.'}`;
+    $('mix-note').textContent = `Hourly data that ${G().poss || G().name + '\'s'} utilities report to EIA, which publishes it about half a day later${age !== null ? ` (the latest hour is ${age} hours ago)` : ''}. No wholesale prices: ${G().note || 'this region has no market operator that publishes them.'}`;
     return;
   }
   if (data.kind === 'live') note += (G().mecDef ? '' : 'Real-time prices every 5 minutes.') + (G().note ? ' ' + G().note : '');
@@ -1202,7 +1211,7 @@ function drawLines(el, rows, series, label, what) {
 }
 
 // "All grids": each EIA region's mix for the period the main chart shows ({grid: [GW per ALL_FUELS]})
-let regMode = 'gw', regTok = 0;
+let regMode = 'gw', regTok = 0, regLast = null;
 async function regionRows() {
   const avg = (recs) => recs.length ? ALL_FUELS.map((_, i) => d3.mean(recs, (r) => r[i])) : null;
   const daysAvg = (m, ds) => {
@@ -1228,6 +1237,8 @@ async function drawRegions() {
   const tok = ++regTok, el = $('c-reg');
   const r = await regionRows();
   if (tok !== regTok || GRID !== 'all') return;
+  regLast = r && r.rows ? r : null;
+  if (mapData && mapData.r) drawMap();
   if (!r || !r.rows) { $('reg-sub').textContent = ''; return message(el, loadedOnce ? 'No regional breakdown for this period.' : 'Loading…'); }
   const pctMode = regMode === 'pct', fuels = ALL_FUELS.filter((k, i) => Object.values(r.rows).some((v) => v[i] > 0.005));
   const ix = (k) => ALL_FUELS.indexOf(k), clean = ['Nuclear', 'Hydro', 'Wind', 'Solar'];
@@ -1300,14 +1311,21 @@ function drawText() {
     let lead = GEN[0]; for (const k of GEN) if (r[k] > r[lead]) lead = k;
     const leadName = lead === 'Gas' ? 'natural gas' : fuelName(lead).toLowerCase(), who = G().poss || `${G().name}'s`;
     const lede = $('lede'); lede.replaceChildren();
-    const b1 = document.createElement('b'); b1.textContent = pct(r.Wind);
-    const b2 = document.createElement('b'); b2.textContent = pct(r[lead]);
-    // EIA's hourly data is hours old, so say which hour instead of "right now"
-    const when = G().eia ? `in the latest hour reported (${fmtH.format(new Date(+r.t + 3600000))} ${G().tzName})` : 'right now';
-    const cap = (t) => t[0].toUpperCase() + t.slice(1);
-    if (r.Wind < 0.05) lede.append(`${cap(leadName)} makes `, b2, ` of ${who} power ${when}; there's almost no wind generation here.`);
-    else if (lead === 'Wind') lede.append(`Wind is the largest source of ${who} power ${when}, at `, b1, '.');
-    else lede.append('Wind is making ', b1, ` of ${who} power ${when}; ${leadName} leads at `, b2, '.');
+    // the biggest source, then wind and solar; EIA's hourly data is half a day old, so it names the hour, in the past tense
+    const eia = G().eia, solar = GEN.includes('Solar') ? r.Solar : 0, ws = r.Wind + solar, wsName = GEN.includes('Solar') ? 'wind and solar' : 'wind';
+    const bold = (t, cls) => el$('b', cls, t);
+    let when = 'Right now';
+    if (eia) {
+      const end = new Date(+r.t + 3600000), day = marketDate(end) === todayEst() ? 'today' : marketDate(end) === addDays(todayEst(), -1) ? 'yesterday' : fmtMD.format(end);
+      when = `In the latest hour reported (${hourSpan(r.t)} ${G().tzName} ${day})`;
+    }
+    const v1 = eia ? 'made' : 'makes', v2 = eia ? 'made' : 'make';
+    if (lead === 'Wind' || lead === 'Solar') lede.append(`${when}, ${lead.toLowerCase()} ${v1} `, bold(pct(r[lead]), 'ws'), ` of ${who} power, more than any other source.`);
+    else {
+      lede.append(`${when}, ${leadName} ${v1} `, bold(pct(r[lead])), ` of ${who} power`);
+      if (ws / tot < 0.005) lede.append(`; there ${eia ? 'was' : 'is'} almost no ${wsName}.`);
+      else lede.append(`, and ${wsName} ${v2} `, bold(pct(ws), 'ws'), '.');
+    }
     const has = (k) => GEN.includes(k), v = (k) => (has(k) ? r[k] : 0);
     $('t-wsk').textContent = has('Solar') ? 'Wind + solar share' : 'Wind share';
     $('t-ws').textContent = pct(v('Wind') + v('Solar'));
@@ -1347,8 +1365,12 @@ function load() {
 }
 const MAX_STALE = 20 * 60000;   // proxy data older than this marks the page as out of date
 function showUpdated(ok, partly) {
-  $('dot').classList.toggle('stale', !ok || partly || Date.now() - lastOk > (G().eia ? 12 * 3600000 : MAX_STALE));
-  $('updated').textContent = lastOk ? `${G().eia ? 'Latest hour reported to' : 'Updated'} ${fmtFull.format(lastOk)} ${G().tzName}${partly ? ' (some data unavailable)' : ''}` : `Could not reach ${G().from || G().name}; retrying`;
+  // EIA's data is normally 12-20 hours behind; only flag it when it is later than that
+  $('dot').classList.toggle('stale', !ok || partly || Date.now() - lastOk > (G().eia ? 30 * 3600000 : MAX_STALE));
+  const ago = lastOk && Math.round((Date.now() - lastOk) / 3600000);
+  $('updated').textContent = !lastOk ? `Could not reach ${G().from || G().name}; retrying`
+    : G().eia ? `Data through ${fmtFull.format(lastOk)} ${G().tzName}${ago >= 1 ? ` (${ago} hour${ago === 1 ? '' : 's'} ago)` : ''}`
+    : `Updated ${fmtFull.format(lastOk)} ${G().tzName}${partly ? ' (some data unavailable)' : ''}`;
 }
 // one request returns everything for the grid; see worker/src/index.js for the shape
 async function loadProxy() {
@@ -1468,7 +1490,7 @@ const mapHeight = (W) => Math.round(Math.min(W * 1.05, 760));
 async function loadMap() {
   mapWanted = true;
   const g = GRID;
-  if (g === 'all') { $('plants').hidden = true; return; }   // no national plant file (13 maps would be ~1 MB)
+  if (g === 'all') return loadRegionMap();   // the 13 regions' outlines instead of plants (13 plant files would be ~1 MB)
   try {
     const pr = await fetch(`data/${g}_plants.json`);
     if (g !== GRID) return;
@@ -1490,7 +1512,70 @@ async function loadMap() {
     drawMap();
   } catch (e) { console.warn('map', e); if (g === GRID) fail($('c-map'), 'the plant map'); }
 }
+// ---------- "All grids": the 13 regions, shaded by wind + solar share, click to open one ----------
+const REG_LABEL = {ten: 'TVA', nyiso: 'NY', isone: 'New England'};
+const REG_SHORT = {isone: 'NE', car: 'Car.', se: 'SE', fla: 'FL', nw: 'NW', sw: 'SW', caiso: 'CA'};   // phones
+async function loadRegionMap() {
+  try {
+    const [r, s] = await Promise.all([fetch('data/regions.json').then((x) => { if (!x.ok) throw new Error('regions ' + x.status); return x.json(); }),
+      mapData && mapData.s ? mapData.s : fetch('data/us-states.json').then((x) => x.json())]);
+    if (GRID !== 'all') return;
+    mapData = {r, s};
+    $('plants').hidden = false;
+    $('map-title').textContent = 'The 13 grid regions of the Lower 48';
+    $('map-note').textContent = 'Region outlines: the service areas of the utilities that report to EIA (balancing authorities), merged into EIA\'s 13 regions and simplified; federal power marketers that overlap other areas are left out. Point at a region for its numbers; click it (on a phone, tap it twice) to open that grid.';
+    drawMap();
+  } catch (e) { console.warn('regions map', e); if (GRID === 'all') fail($('c-map'), 'the region map'); }
+}
+function drawRegionMap() {
+  const el = $('c-map'), {r, s} = mapData, rr = regLast;
+  const W = el.clientWidth || 800, H = Math.round(Math.min(W * 0.64, 640)), narrow = W < 520;
+  el.style.minHeight = H + 'px';
+  el.replaceChildren();
+  // wind + solar share of each region for the period the charts show
+  const share = {}, ix = (k) => ALL_FUELS.indexOf(k);
+  if (rr && rr.rows) for (const [g, v] of Object.entries(rr.rows)) share[g] = (v[ix('Wind')] + v[ix('Solar')]) / d3.sum(v);
+  const cs = getComputedStyle(document.documentElement), hi = Math.max(0.4, d3.max(Object.values(share)) || 0.4);
+  const col = d3.scaleSequential(d3.interpolateRgb(cs.getPropertyValue('--grid').trim(), cs.getPropertyValue('--wind').trim())).domain([0, hi]);
+  $('map-sub').textContent = rr ? `Shaded by wind and solar's share of each region's generation, ${rr.what}.` : 'Loading the regions\' numbers…';
+  const leg = $('map-legend'); leg.replaceChildren();
+  if (rr) {
+    const li = el$('li'), ramp = el$('i', 'ramp');
+    ramp.style.background = `linear-gradient(90deg, ${col(0)}, ${col(hi)})`;
+    li.append('Wind + solar share: 0%', ramp, `${Math.round(hi * 100)}%`); leg.append(li);
+  }
+  const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img')
+    .attr('aria-label', 'Map of the 13 grid regions of the Lower 48, shaded by wind and solar share; select one to open it');
+  const tip = d3.select(el).append('div').attr('class', 'tip').style('display', 'none');
+  const proj = d3.geoAlbers().fitExtent([[8, 8], [W - 8, H - 8]], {type: 'MultiPoint', coordinates: [[-124.7, 48.4], [-124.2, 40], [-117.1, 32.5], [-97.4, 25.8], [-80.1, 25.1], [-67, 44.8], [-95, 49.4]]});
+  const path = d3.geoPath(d3.geoTransform({point(x, y) { const q = proj([x, y]); if (q) this.stream.point(q[0], q[1]); }}));
+  let armed = null;
+  const show = (ev, f) => {
+    const g = f.properties.grid, v = rr && rr.rows[g];
+    tip.style('display', null); const node = tip.node(); node.replaceChildren(el$('b', '', GRIDS[g].name));
+    node.append(el$('div', '', GRIDS[g].region));
+    if (v) node.append(el$('div', '', `${d3.sum(v).toFixed(1)} GW · wind + solar ${(share[g] * 100).toFixed(1)}%`));
+    const hint = el$('div', '', lastPointer === 'mouse' ? 'Click to open this grid' : 'Tap again to open this grid'); hint.style.color = 'var(--mute)'; node.append(hint);
+    const [x, y] = d3.pointer(ev, el); node.style.whiteSpace = 'normal'; node.style.maxWidth = '260px';
+    placeTip(tip, x, W, Math.max(0, y - 20));
+  };
+  svg.append('g').selectAll('path').data(r.features).join('path').attr('class', 'rg').attr('d', path)
+    .attr('fill', (f) => (share[f.properties.grid] !== undefined ? col(share[f.properties.grid]) : 'var(--grid)'))
+    .on('pointermove', (ev, f) => { lastPointer = ev.pointerType || 'mouse'; show(ev, f); })
+    .on('pointerleave', () => tip.style('display', 'none'))
+    .on('click', function (ev, f) {
+      if (lastPointer === 'mouse' || armed === f) return setGrid(f.properties.grid);
+      armed = f; svg.selectAll('.rg').classed('on', false); d3.select(this).classed('on', true).raise(); show(ev, f);
+    });
+  svg.append('g').selectAll('path').data(s.features.filter((f) => !['Alaska', 'Hawaii', 'Puerto Rico'].includes(f.properties.name)))
+    .join('path').attr('class', 'st-thin').attr('d', path);
+  svg.append('g').selectAll('text').data(r.features).join('text').attr('class', 'rl').attr('text-anchor', 'middle').attr('dy', '.35em')
+    .attr('transform', (f) => { const c = path.centroid(f), o = {isone: [14, -10], nyiso: [-4, 4], fla: [18, 10], caiso: [-6, 0]}[f.properties.grid] || [0, 0]; return `translate(${c[0] + o[0]},${c[1] + o[1]})`; })
+    .style('font-size', narrow ? '10.5px' : null)
+    .text((f) => (narrow && REG_SHORT[f.properties.grid]) || REG_LABEL[f.properties.grid] || GRIDS[f.properties.grid].name);
+}
 function drawMap() {
+  if (mapData && mapData.r && GRID === 'all' && !$('plants').hidden) return drawRegionMap();
   if (!mapData || !mapData.p || $('plants').hidden) return;
   const el = $('c-map'), {p, s} = mapData;
   const W = el.clientWidth || 800, H = mapHeight(W);
@@ -1523,9 +1608,16 @@ function drawMap() {
 // texts that name the grid; everything else is redrawn from the new data
 function applyGrid() {
   const g = G(), miso = GRID === 'miso';
-  document.title = `${g.title || g.name + ' grid'} right now`;
-  $('h1').textContent = `${g.title || g.name + ' grid'} right now`;
+  // EIA's data is half a day old, so its grids don't say "right now"
+  const head = g.title || g.name + ' grid';
+  document.title = `${head} ${g.eia ? '(recent hours)' : 'right now'}`;
+  $('h1').replaceChildren(head + (g.eia ? '' : ' right now'));
+  if (g.eia) $('h1').append(el$('span', 'when', 'Recent hours, as reported to EIA'));
+  $('t-demk').textContent = g.eia ? 'Demand, latest hour' : 'Demand now';
+  $('cadence').textContent = g.eia ? 'EIA posts each hour about half a day late' : 'Refreshes every 5 minutes';
   $('regions').hidden = GRID !== 'all';
+  // "All grids": the region map goes right under the main chart; elsewhere the plant map sits near the end
+  if (GRID === 'all') $('regions').before($('plants')); else $('hubs').after($('plants'));
   $('grid').value = GRID;
   $('gridpick').hidden = !PROXY;
   $('hubs-title').textContent = `Wholesale price at each ${g.hubWord}`;
