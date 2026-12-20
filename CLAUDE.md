@@ -152,6 +152,15 @@ Energy-transition charts and a live MISO grid page.
   share (`sharePct`, localStorage miso-grid:units = gw|pct): stackChart stacks with d3.stackOffsetExpand, y 0-100%,
   tooltip leads with the share. Applies to every view and both charts of a comparison; the price line is unchanged.
 
+### Fuel colours (2026-12-20, user: battery green too close to the blues)
+- --bat #7cbf3f (lighter than wind/hydro), dark mode --hyd #325ce3 (#5b8fd0 was nearly wind's colour, dE 4.6) and --nuc
+  #e0306e (contrast 3.9 on the dark panel); the status dot has its own --ok. Checked with the dataviz skill's
+  validate_palette.js: fuels that can be neighbours in the stack (Nuclear Coal Oil Gas Hydro Other Battery Wind Solar)
+  pass dE >= 15 normal and >= 8 protan/deutan in both modes. Kept on purpose: coal grey, other brown, solar yellow (the
+  validator flags their lightness/chroma); solar 1.8, battery 2.2, gas 2.4, wind 2.9 contrast on the light panel
+  (every chart has named legends and tooltips). Battery sits under Solar only where there's no wind (CAR, FLA, SE,
+  TEN), and those grids have ~0 batteries. The plant map uses the same variables (hydro was a fixed #1f5fa8).
+
 ### Save as image (long press)
 - Long-pressing (600 ms, mouse or touch) any .tile or section.card opens a dialog with a preview and "Download";
   docs/vendor/html-to-image-1.11.13.min.js (MIT, from npm, SRI sha384 in the loader) is loaded on first use only.

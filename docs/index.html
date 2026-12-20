@@ -36,8 +36,10 @@ if (window.__grid !== 'miso' && window.__proxy) {
 @font-face{font-family:'Fira Sans';font-style:normal;font-weight:500;font-display:swap;src:url(fonts/fira-sans-500.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:'Fira Sans';font-style:normal;font-weight:700;font-display:swap;src:url(fonts/fira-sans-700.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 :root{color-scheme:light dark;--bg:#f5f2ea;--panel:#fffdf8;--ink:#1d1d1b;--mute:#6f6a60;--line:#e2ddd1;--grid:#ebe6da;
---nuc:#c2185b;--coal:#333333;--gas:#f28e2b;--oil:#7a5195;--hyd:#1f5fa8;--oth:#93735f;--bat:#59a14f;--wind:#3a9fd8;--sol:#f2b705;--imp:#b9b4aa;--red:#a8322d}
-@media (prefers-color-scheme:dark){:root{--bg:#15140f;--panel:#1f1d17;--ink:#f1ede4;--mute:#a49e91;--line:#38342b;--grid:#2c2922;--coal:#c9c3b6;--hyd:#5b8fd0;--oil:#a07cc0;--imp:#5d584e}}
+/* fuel colours: fuels that can touch in the stacked chart differ by OKLab dE >= 15 (normal vision) and >= 8 (red-green colour
+   blindness), checked in both modes (2026-12-20); dark mode lifts hydro and nuclear off the dark panel */
+--nuc:#c2185b;--coal:#333333;--gas:#f28e2b;--oil:#7a5195;--hyd:#1f5fa8;--oth:#93735f;--bat:#7cbf3f;--wind:#3a9fd8;--sol:#f2b705;--imp:#b9b4aa;--red:#a8322d;--ok:#59a14f}
+@media (prefers-color-scheme:dark){:root{--bg:#15140f;--panel:#1f1d17;--ink:#f1ede4;--mute:#a49e91;--line:#38342b;--grid:#2c2922;--coal:#c9c3b6;--hyd:#325ce3;--nuc:#e0306e;--oil:#a07cc0;--imp:#5d584e}}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Fira Sans",system-ui,sans-serif}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -55,7 +57,7 @@ header .lede b{font-weight:700}
 header .lede .ws{color:var(--wind)}
 header .meta{margin:10px 0 0;color:var(--mute);font-size:14.5px;display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}
 header .meta #updated{color:var(--ink)}
-.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bat);margin-right:6px;vertical-align:1px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:6px;vertical-align:1px}
 .dot.stale{background:var(--red)}
 button{font:inherit;font-size:14px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:6px 12px;min-height:36px;cursor:pointer}
 button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
@@ -1556,7 +1558,7 @@ async function loadOnce() {
 
 // ---------- power plant map (data/miso_plants.json, refreshed by a weekly GitHub Action) ----------
 const FUELCOL = {'Coal': 'var(--coal)', 'Natural gas': 'var(--gas)', 'Nuclear': 'var(--nuc)', 'Wind': 'var(--wind)', 'Solar': 'var(--sol)',
-  'Hydro': '#1f5fa8', 'Storage': 'var(--bat)', 'Oil, biomass & other': 'var(--oth)'};
+  'Hydro': 'var(--hyd)', 'Storage': 'var(--bat)', 'Oil, biomass & other': 'var(--oth)'};
 let mapData = null, mapWanted = false;
 const mapHeight = (W) => Math.round(Math.min(W * 1.05, 760));
 async function loadMap() {
