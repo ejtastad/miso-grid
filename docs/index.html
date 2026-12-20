@@ -42,6 +42,7 @@ if (window.__grid !== 'miso' && window.__proxy) {
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Fira Sans",system-ui,sans-serif}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 main{max-width:1180px;margin:0 auto;padding:28px 18px 40px;display:grid;gap:18px}
+@media (max-width:560px){main{padding:20px 10px 32px;gap:14px}}
 </style>
 </head>
 <body>
@@ -111,6 +112,7 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
 
 <style>
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+@media (max-width:560px){.card{padding:14px 10px 12px}.card h2,.card .sub,.card .legend{padding:0 2px}}
 .card h2{margin:0;font-size:19px;font-weight:500}
 .card .sub{margin:2px 0 10px;color:var(--mute);font-size:13.5px}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:0 0 8px;padding:0;list-style:none;font-size:13px;color:var(--mute)}
@@ -542,7 +544,9 @@ function spikeNote(info) {
 // o: {H, gwMax, mecInfo (shared price range), span ('month' | 'year'), onPick, label}
 function stackChart(el, data, o = {}) {
   const {rows, mec, kind} = data;
-  const H = o.H || 310, m = {t: 22, r: 46, b: 24, l: 34};
+  // the right margin holds the price axis; without prices it only needs room for the last date label
+  const priced = o.mecInfo !== undefined ? !!o.mecInfo : mec.length > 0;
+  const H = o.H || 310, m = {t: 22, r: priced ? 46 : 14, b: 24, l: 34};
   const {W, svg, tip} = frame(el, H);
   svg.attr('aria-label', o.label || `Stacked area chart of ${G().name} generation by source, with a line for the marginal energy cost`);
   const st = d3.stack().keys(GEN)(rows);
