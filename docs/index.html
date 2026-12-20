@@ -279,6 +279,9 @@ footer a{color:inherit}
 #snap .row{display:flex;justify-content:flex-end;gap:10px}
 #snap .go{background:var(--ink);color:var(--panel);border-color:var(--ink)}
 .snapcap{margin:12px 0 0;font-size:12px;color:var(--mute)}
+.snapping .seg,.snapping .step,.snapping .tip{display:none!important}
+#c-map.chart svg .rg{transition:none}.snapping #c-map svg .rg{stroke:var(--panel)!important;stroke-width:2.4px!important}
+.snapping #c-map svg .pl{stroke:var(--panel)!important;stroke-width:.4px!important}
 </style>
 <dialog id="snap" aria-labelledby="snap-q">
   <p id="snap-q">Download this as an image?</p>
@@ -1711,11 +1714,24 @@ async function snapshot(el) {
   // a caption so the image says what and when, wherever it ends up
   const cap = el$('p', 'snapcap', `${G().title || G().name + ' grid'} · ${$('updated').textContent} · ejtastad.github.io/miso-grid`);
   el.append(cap);
+  // buttons are hidden on the page itself while it is copied, so the layout closes up around them (the library
+  // copies each element's size as it is on screen); SVG lines styled by the stylesheet (map outlines, borders)
+  // get those styles written onto them, since the copy doesn't carry the stylesheet's SVG rules
+  el.classList.add('snapping');
+  const PROPS = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-linejoin', 'opacity', 'paint-order', 'font-size', 'font-weight'];
+  const saved = [];
+  for (const n of el.querySelectorAll('svg *')) {
+    const cs = getComputedStyle(n);
+    saved.push([n, n.getAttribute('style')]);
+    for (const k of PROPS) { const v = cs.getPropertyValue(k); if (v) n.style.setProperty(k, v); }
+  }
   try {
     const bg = getComputedStyle(document.body).backgroundColor;
-    return await lib.toBlob(el, {pixelRatio: el.classList.contains('tile') ? 3 : 2, backgroundColor: bg,
-      filter: (n) => !(n.classList && (n.classList.contains('seg') || n.classList.contains('tip') || n.classList.contains('step')))});
-  } finally { cap.remove(); }
+    return await lib.toBlob(el, {pixelRatio: el.classList.contains('tile') ? 3 : 2, backgroundColor: bg});
+  } finally {
+    cap.remove(); el.classList.remove('snapping');
+    for (const [n, st] of saved) { if (st === null) n.removeAttribute('style'); else n.setAttribute('style', st); }
+  }
 }
 const snapName = (el) => {
   const head = (el.querySelector('h2, .k') || {}).textContent || 'tile';

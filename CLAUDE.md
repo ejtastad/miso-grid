@@ -138,7 +138,7 @@ Energy-transition charts and a live MISO grid page.
 ### Save as image (long press)
 - Long-pressing (600 ms, mouse or touch) any .tile or section.card opens a dialog with a preview and "Download";
   docs/vendor/html-to-image-1.11.13.min.js (MIT, from npm, SRI sha384 in the loader) is loaded on first use only.
-  The image gets a caption (grid, data time, site address); .seg/.step/.tip are left out. Touch devices with
+  The image gets a caption (grid, data time, site address). While copying, .snapping hides .seg/.step/.tip on the page itself (the library copies each element's on-screen size, so filtering them out left gaps) and every SVG child gets its computed fill/stroke written inline (the copy loses stylesheet SVG rules: map outlines vanished), restored afterwards; hover highlights are overridden. Touch devices with
   navigator.share get the share sheet (Save Image), others a plain download. The click that ends a long press is
   swallowed so it doesn't also open a day or a grid.
 
