@@ -554,7 +554,10 @@ function stackChart(el, data, o = {}) {
   // x ticks: hours for a day; one per day for the week; every few days for a month; month starts for a year
   let tickVals = null, tickFmt = (t) => fmtH.format(t);
   if (kind === 'hour') {
-    tickVals = rows.filter((r) => fmtH.format(r.t) === '12 PM').map((r) => r.t);
+    const noons = rows.filter((r) => fmtH.format(r.t) === '12 PM').map((r) => r.t);
+    // "Wed 17" needs about 52 px; on a phone, label every other day (counting back from the latest)
+    const k = (W - m.l - m.r) / Math.max(1, noons.length) < 52 ? 2 : 1;
+    tickVals = noons.filter((t, i) => (noons.length - 1 - i) % k === 0);
     tickFmt = (t) => `${fmtWk.format(t)} ${fmtDay.format(t)}`;
   } else if (kind === 'day' && o.span === 'month') {
     const ts = o.dates ? o.dates.map(noonOf) : rows.map((r) => r.t);   // calendar months count from the 1st, else back from the last day
