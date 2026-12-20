@@ -1709,6 +1709,8 @@ const mapIO = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersec
 mapIO.observe($('c-map'));
 // ---------- long-press a tile or card to save it as a PNG (html-to-image, self-hosted, loaded on first use) ----------
 let h2i = null;
+// apps' built-in browsers: X/Twitter, Facebook, Instagram, LinkedIn, TikTok, Snapchat, Line, and Android WebViews ("; wv)")
+const IN_APP = /Twitter|FBAN|FBAV|FB_IAB|Instagram|LinkedInApp|musical_ly|TikTok|Snapchat|Line\/|; wv\)/i.test(navigator.userAgent);
 function loadH2i() {
   h2i ||= new Promise((ok, no) => {
     const sc = document.createElement('script');
@@ -1773,10 +1775,19 @@ function askSnap(el) {
   $('snap-q').textContent = 'Making the image…'; img.hidden = true; $('snap-yes').disabled = true;
   d.showModal();
   const name = snapName(el);
-  snapJob = snapshot(el).then((blob) => {
-    if (img.src) URL.revokeObjectURL(img.src);
-    img.src = URL.createObjectURL(blob); img.hidden = false;
+  snapJob = snapshot(el).then(async (blob) => {
+    if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
+    img.hidden = false;
+    if (IN_APP) {
+      // in-app browsers (X, Facebook, Instagram…) drop downloads; a plain image can sometimes be saved by holding it
+      img.src = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(blob); });
+      $('snap-q').textContent = 'This app\'s built-in browser can\'t download files. Press and hold the image to save it, or open the page in your browser (the ⋮ or share menu, then "Open in browser").';
+      $('snap-yes').hidden = true; $('snap-no').textContent = 'Close';
+      return null;
+    }
+    img.src = URL.createObjectURL(blob);
     $('snap-q').textContent = 'Download this as an image?'; $('snap-yes').disabled = false;
+    $('snap-yes').hidden = false; $('snap-no').textContent = 'Cancel';
     return {blob, name};
   }, (err) => { console.warn('snapshot', err); $('snap-q').textContent = 'Couldn\'t make the image.'; return null; });
 }
