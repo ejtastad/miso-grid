@@ -2051,10 +2051,11 @@ function loadH2i() {
 }
 async function snapshot(el) {
   const lib = await loadH2i();
-  // the grid on top and a caption below, so the image says what and when, wherever it ends up
+  // the grid on top (unless the card's own title names it) and a caption below, so the image says what and when, wherever it ends up
   const head = el$('p', 'snaphead', G().title || G().name + ' grid');
   const cap = el$('p', 'snapcap', `${$('updated').textContent} · ejtastad.github.io/miso-grid`);
-  el.prepend(head); el.append(cap);
+  if (!['mix', 'plants'].includes(el.id)) el.prepend(head);
+  el.append(cap);
   // buttons are hidden on the page itself while it is copied, so the layout closes up around them (the library
   // copies each element's size as it is on screen); SVG lines styled by the stylesheet (map outlines, borders)
   // get those styles written onto them, since the copy doesn't carry the stylesheet's SVG rules
