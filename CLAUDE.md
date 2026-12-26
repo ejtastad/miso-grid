@@ -22,7 +22,7 @@ Energy-transition charts and a live MISO grid page.
   - Charts redraw only when the page WIDTH changes (ResizeObserver); the height-triggered cascade used to
     redraw everything 5x per load. Until the first load finishes, charts say "Loading…", not an error.
   - The plant map loads when it comes near the screen (IntersectionObserver); its height is reserved.
-    The history loads right after the live data unless the page opens on another view. No drawing
+    The history loads right after the live data unless the page opens on another view (EIA grids: only when needed). No drawing
     while the tab is hidden; a stale tab reloads when shown again.
 - Partly reported 5-minute fuel-mix intervals (total < 60% of the day's median) are skipped.
 - Demand "actual" = RealTimeTotalLoad.FiveMinTotalLoad (measured); forecast = MediumTermLoadForecast.
@@ -33,26 +33,37 @@ Energy-transition charts and a live MISO grid page.
   States are drawn through d3.geoTransform (planar) because the outline file's ring winding
   inverts them under d3's spherical geoPath.
 
-- Generation chart has Today / Week / Month / Year buttons and a marginal energy cost (MEC) line on a
-  right-hand $/MWh axis, drawn last with a panel-colored halo so it stays visible over the areas.
-  MEC = LMP - MLC - MCC (identical at every node). Rare spikes are clamped at the chart edge and named
-  in the note under the chart.
+- Generation chart (redesigned 2026-12-26, user: approachable to non-technical people, markers, custom dates; see "Generation
+  chart" below). MEC = LMP - MLC - MCC (identical at every node), shown as "Wholesale price".
   - Today: MISO only serves today's 5-minute ex-post prices for all ~2,600 nodes at once
     (MarketPricing/GetRealTimeFiveMinExPost/Rolling, ~8 MB gzipped by evening), so the page streams it
     once and keeps only MINN.HUB, then appends from .../Current (~40 KB) every 5 minutes.
-  - Week (hourly), Month and Year (daily averages) read docs/data/miso_history.json; clicking a day
-    (mouse only, so touch can still read tooltips) opens it in the Day view.
-  - Day: date picker for any day (hourly, docs/data/hourly/YYYY-MM.json, fetched per month); today shows
-    the live 5-minute data. "Compare with" adds a second day: both stacked charts on shared GW and $
-    scales, an hourly price overlay and a side-by-side table. With today, only the hours both days have
-    are compared (today averaged into hours).
-  - Month: "Past 30 days" or any calendar month (select, ‹ › step through it). "Compare with" puts the
-    same month (or the same 30 dates) in an earlier year beside it: two stacked charts on shared scales,
-    a daily price overlay lined up by day, and a side-by-side table (incl. total TWh). For the current,
-    partial month only the days both have go in the table. Day and month comparisons share drawPair(),
-    drawMecCompare() (hourSlots/daySlots) and cmpTable().
-  - The address bar keeps the view: #day=YYYY-MM-DD&vs=YYYY-MM-DD, #month=YYYY-MM&vs=YYYY,
-    #month&vs=YYYY (past 30 days), #week, #month, #year.
+
+### Generation chart (#mix)
+- Dates: Today / Day / Week (past 7 days) / Month (past 30 days or a calendar month) / Year (past 12 months) / Custom (from-to,
+  2023 on). curDates() gives the dates, datesPeriod() the data: up to HOURLY_DAYS = 14 days hourly (data/hourly/ per month; the
+  history file's own last 8 days without a fetch), longer = daily averages from <grid>_history.json. Today = livePeriod().
+- Compare with (one select, #cmp-sel; state `cmp`): the period just before, a week earlier (days), 1-3 years earlier, or another
+  day / month / first date. otherDates() turns it into dates. "The day before" and the like follow when the day is stepped. Not on
+  EIA grids' Today (their last 24 hours aren't a calendar day). Rows line up by position (row.i); averages use only the hours or
+  days both have, and prices only those with a price in both. The two charts are stacked with one shared scale, then both prices on one chart (solid / dashed).
+- Layout: chart left, table (#mix-read) right from 900 px, below it on phones. The table is also the colour key: averages with no
+  marker, that moment's values with one, both plus the change with two. Source names are written on their bands where they fit
+  (bandLabels). Definitions and data sources are in the "What do these numbers mean?" details; #mix-note has only what is needed
+  to read the chart right (gaps, prices off the chart, missing or preliminary prices).
+- Price: its own strip under the chart on the same time axis (no second y-axis). Spikes are cut off (mecDomain) and named in the note.
+- Markers (`marks`, up to 2): click / tap places one, a third tap moves the nearer one, drag moves, buttons under the chart add,
+  nudge and remove; handles are focusable sliders (arrows, Page Up/Down, Home/End, Delete). They are moments ({t, day}), so they
+  survive refreshes, widths, units, other periods and grids; one outside the dates shown (or a whole-day marker on an hourly
+  chart) is hidden, not deleted, until a new marker replaces it. In a comparison a marker means the same hour or day of both
+  periods. A click no longer opens a day: with a marker, "See Sat, Jul 4" does, and with two "Zoom to Jul 4 - Jul 9".
+  A press on a handle doesn't start the long press; a drag cancels it. Redraws wait while a marker is dragged.
+- A row's Change / Difference is taken from the rounded numbers shown (diff()), so each row adds up; it can be 0.1 off the raw value.
+- Missing days: runs() splits lines and areas, drawGaps() tints the stretch ("No data"), taps there place nothing, and the table
+  says how many days or hours without data lie between two markers.
+- Address: #day=YYYY-MM-DD&vs=YYYY-MM-DD, #month=YYYY-MM&vs=YYYY (or prev, or YYYY-MM), #month&vs=YYYY, #week, #month, #year (vs=prev,
+  YYYY or a first date), #from=YYYY-MM-DD&to=YYYY-MM-DD, #today&vs=prev|week|YYYY|date; &at= holds the markers (UTC minutes, or a date
+  for a whole day). Old links still work.
 
 ### Other grids (worker/, Cloudflare Worker "grid-proxy")
 - Picker: live every 5 minutes = MISO, NYISO, ISO-NE, ERCOT, CAISO; hourly from EIA = PJM, SPP, Southeast,
@@ -100,7 +111,7 @@ Energy-transition charts and a live MISO grid page.
   raw per-region median-count rule dropped 80 days); the series stops at the last hour every region has. Files:
   docs/data/all_history.json (+ `regions` averages for week / 30 days / 365 days) and docs/data/hourly/all/
   YYYY-MM.json (+ `regions` = each region's daily average). The page's "Each region's generation" card
-  (drawRegions) shows the period the main chart shows, GW or shares; clicking a region opens it (touch: its name).
+  (drawRegions) shows the period the main chart shows (the first one in a comparison; custom ranges up to 13 months, one hourly file per month), GW or shares; clicking a region opens it (touch: its name).
   No prices for `all`. `--only all` rebuilds just this.
   Map for `all` (loadRegionMap/drawRegionMap, moved under the main chart): docs/data/regions.json = EIA-930
   balancing-authority areas from Esri's public "Balancing_Authorities_Summary" FeatureServer/31 (fields
@@ -130,7 +141,7 @@ Energy-transition charts and a live MISO grid page.
   hours and the price files have no CORS.
   ERCOT: www.ercot.com/api/1/services/read/dashboards/{fuel-mix,supply-demand,combine-wind-solar}.json and
   .../dashboards/system-wide-prices.json (rtSppData: 15-minute hub prices; real_time_spp.html answers 403 to
-  the Worker; no energy component, so the line is hbHubAvg, labelled "Hub average price" via GRIDS.ercot.mecName/mecDef). CAISO: caiso.com/outlook/
+  the Worker; no energy component, so the line is hbHubAvg, explained via GRIDS.ercot.mecName/mecDef). CAISO: caiso.com/outlook/
   current/{fuelsource,demand}.csv (Pacific wall time) and OASIS PRC_INTVL_LMP (zip; MCE = energy
   component; OASIS answers 429 if asked more than about once per 5 s, so a failure keeps the last prices).
 - Free-plan limits drive the design: 10 ms CPU per cron run and 1,000 KV writes a day, one value per
@@ -142,15 +153,15 @@ Energy-transition charts and a live MISO grid page.
 - Not built yet: PJM's live 5-minute data and prices (needs its Data Miner key, which the user is
   requesting), ERCOT history prices (account), SPP prices (portal blocks Cloudflare).
 
-### Price line toggle
-- The legend's price entry is a checkbox (buildLegend, `showPrice`, localStorage miso-grid:price = on|off). Off:
-  stackChart drops the line, axis, tooltip price and right margin; drawPair skips the price overlay (table stays);
-  needsMec() is false, so MISO's ~9 MB today price file isn't fetched until it's switched back on.
+### Price switch
+- The "Price" checkbox (#price-on, `showPrice`, localStorage miso-grid:price = on|off), hidden where the view has no prices
+  (priceView(): EIA grids; ERCOT except today). Off: no price strip, chart or table rows, and needsMec() is false, so MISO's
+  ~9 MB today price file isn't fetched until it's switched back on.
 
 ### GW / % switch
-- #useg (next to the period buttons, #pseg) switches the generation chart between gigawatts and each source's
-  share (`sharePct`, localStorage miso-grid:units = gw|pct): stackChart stacks with d3.stackOffsetExpand, y 0-100%,
-  tooltip leads with the share. Applies to every view and both charts of a comparison; the price line is unchanged.
+- #useg switches the generation chart between gigawatts and each source's share (`sharePct`, localStorage miso-grid:units =
+  gw|pct), in every view, comparison and marker table (differences between shares are percentage points, "pts"); totals stay in
+  GW and prices in $.
 
 ### Fuel colours (2026-12-20, user: battery green too close to the blues)
 - --bat #7cbf3f (lighter than wind/hydro), dark mode --hyd #325ce3 (#5b8fd0 was nearly wind's colour, dE 4.6) and --nuc
@@ -164,7 +175,7 @@ Energy-transition charts and a live MISO grid page.
 ### Save as image (long press)
 - Long-pressing (600 ms, mouse or touch) any .tile or section.card opens a dialog with a preview and "Download";
   docs/vendor/html-to-image-1.11.13.min.js (MIT, from npm, SRI sha384 in the loader) is loaded on first use only.
-  The image gets the grid's name on top (.snaphead) and a caption below (data time, site address). While copying, .snapping hides .seg/.ctrls/.step/.tip and .daybar (day, month and compare pickers; the title names the dates) on the page itself (the library copies each element's on-screen size, so filtering them out left gaps) and every SVG child gets its computed fill/stroke written inline (the copy loses stylesheet SVG rules: map outlines vanished), restored afterwards; hover highlights are overridden. Touch devices with
+  The image gets the grid's name on top (.snaphead) and a caption below (data time, site address). While copying, .snapping hides .ctrls (all pickers and switches; the title names the dates), .markbar, .about, .seg, .step and .tip; markers and their table stay on the page itself (the library copies each element's on-screen size, so filtering them out left gaps) and every SVG child gets its computed fill/stroke written inline (the copy loses stylesheet SVG rules: map outlines vanished), restored afterwards; hover highlights are overridden. Touch devices with
   navigator.share get the share sheet (Save Image), others a plain download. In-app browsers (IN_APP: X, Facebook, Instagram, LinkedIn, TikTok, Snapchat, Line, Android "; wv)") drop downloads, so there the dialog shows the image as a data URL (hold to save) and says to open the page in a browser. The click that ends a long press is
   swallowed so it doesn't also open a day or a grid.
 
