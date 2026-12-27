@@ -260,6 +260,7 @@ button:disabled{opacity:.35;cursor:default}
         <button type="button" data-u="gw" aria-pressed="true">Power (GW)</button><button type="button" data-u="pct" aria-pressed="false">Share (%)</button>
       </div>
       <label class="tog" id="price-tog"><input type="checkbox" id="price-on" checked>Price</label>
+      <label class="tog" id="co2-tog"><input type="checkbox" id="co2-on" checked>CO&#8322;</label>
     </div>
   </div>
   <div class="mixgrid" id="mixgrid">
@@ -485,10 +486,11 @@ function placeTip(tip, x, W, top) {
 // One view = the dates shown (period, dayA, monthA, rangeA), an optional comparison (cmp) and up to two markers.
 // Today is live (5-minute; EIA grids: their last 24 hours); up to HOURLY_DAYS days are hourly (data/hourly/),
 // longer ones daily averages (<grid>_history.json).
-const PRICE_KEY = 'miso-grid:price', UNIT_KEY = 'miso-grid:units';
+const PRICE_KEY = 'miso-grid:price', UNIT_KEY = 'miso-grid:units', CO2_KEY = 'miso-grid:co2';
 // in gigawatts or as each source's share of the total (remembered on this device)
 let sharePct = (() => { try { return localStorage.getItem(UNIT_KEY) === 'pct'; } catch (e) { return false; } })();
 let showPrice = (() => { try { return localStorage.getItem(PRICE_KEY) !== 'off'; } catch (e) { return true; } })();
+let showCO2 = (() => { try { return localStorage.getItem(CO2_KEY) !== 'off'; } catch (e) { return true; } })();
 let period = 'today', dayA = null, monthA = '', rangeA = null;   // monthA '' = past 30 days, else 'YYYY-MM'; rangeA = [first, last]
 // comparison: '' | 'prev' (the same length just before) | 'week' (a day, 7 days earlier) | 'y1', 'y2'.. (years earlier)
 // | 'date' (starting at cmpDate) | 'Y2025' (from a link, until the history is here to turn it into y1, y2..)
@@ -499,10 +501,11 @@ const usd = (v) => (v < 0 ? `−$${(-v).toFixed(2)}` : `$${v.toFixed(2)}`);
 const usdTick = (v) => (v < 0 ? `−$${-v}` : `$${v}`);
 const signed = (v, f) => { const a = f(Math.abs(v)); return a === f(0) ? '±' + a : (v > 0 ? '+' : '−') + a; };
 // the difference between two numbers as they are shown, so each row of a table adds up for the reader
-const diff = (a, b, f) => { const n = f === usd ? 100 : 10; return signed((Math.round(a * n) - Math.round(b * n)) / n, f); };
+const diff = (a, b, f) => { const n = f === usd ? 100 : f === grams ? 1 : 10; return signed((Math.round(a * n) - Math.round(b * n)) / n, f); };
 const gw = (v) => `${v.toFixed(1)} GW`;
 const pct = (v) => `${v.toFixed(1)}%`;
 const ppts = (v) => `${v.toFixed(1)} pts`;
+const grams = (v) => `${Math.round(v)} g`;
 const twh = (v) => `${v.toFixed(1)} TWh`;
 const MEC_DEF_ = () => G().mecDef || `The line is the marginal energy cost: the price of one more megawatt-hour anywhere in ${G().name}, before transmission losses and congestion.`;
 const mecName = () => G().mecName || 'Marginal energy cost';
@@ -537,6 +540,11 @@ const rangeLabel = (ds) => (ds[0].slice(0, 4) === ds.at(-1).slice(0, 4) ? md(ds[
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const totalOf = (r) => GEN.reduce((s, k) => s + r[k], 0);
 const el$ = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+// estimated CO2 intensity, grams per kWh: each source's output times the average U.S. plant's emissions (EIA, 2023: coal 2.31,
+// oil 2.46, gas 0.96 lb per kWh; at the plant, so nothing for the rest). Other (a mix we can't see into) and batteries
+// (charged from the other sources) are left out of both sides. Works on averaged rows too: it is weighted by output.
+const LB = 453.592, CO2 = {Coal: 2.31 * LB, Oil: 2.46 * LB, Gas: .96 * LB, Nuclear: 0, Hydro: 0, Wind: 0, Solar: 0};
+const co2Of = (r) => { let g = 0, n = 0; for (const k in CO2) { const v = r[k] || 0; n += v; g += v * CO2[k]; } return n > 0 ? g / n : null; };
 const priced = (rows) => rows.filter((r) => r.mec !== null && r.mec !== undefined);
 
 function dailyMap() {
@@ -778,7 +786,7 @@ function drawGaps(svg, P, rs, x, top, bottom, u0) {
     if (w >= 48) svg.append('text').attr('x', x0 + w / 2).attr('y', (top + bottom) / 2).attr('text-anchor', 'middle').text('No data');
   }
 }
-function priceLine(svg, pts, P, x, y, dashed) {
+function stripLine(svg, pts, P, x, y, dashed) {
   const line = d3.line().x((p) => x(p.u)).y((p) => y(p.v));
   const d = runs(pts, GAP(P)).map((r) => line(widen(r, P.kind === 'live' ? 150000 : .4))).join('');
   svg.append('path').attr('d', d).attr('class', dashed ? 'price-b' : 'price-a');
@@ -788,11 +796,22 @@ function newSvg(box, W, H, label) {
   return {svg, tip: d3.select(box).append('div').attr('class', 'tip').style('display', 'none')};
 }
 
-// stacked generation by source; below it, on the same time axis, the price in its own strip.
-// o: {H (plot height), max, u0, u1, strip (null | 'loading' | {dom}), which ('A' | 'B'), label}
+// what goes under the generation on the same time axis: {head, unit, dom, tick, fmt, val (of a row), pts (of a period), loading}
+function stripsFor(ps, mi, wait) {
+  const out = [];
+  if (mi || wait) out.push({head: 'Wholesale price', unit: '$ per MWh, not what homes pay', loading: !mi && 'Loading today\'s prices…', dom: mi && mi.dom, tick: usdTick, fmt: usd,
+    val: (r) => (r.mec === undefined ? null : r.mec), pts: (P) => P.prices});
+  if (showCO2) {
+    const pts = (P) => P.rows.map((r) => ({u: r.u, v: co2Of(r)})).filter((p) => p.v !== null), mx = d3.max(ps.flatMap(pts), (p) => p.v) || 0;
+    out.push({head: 'CO₂ intensity', unit: 'grams per kWh made, estimated', dom: d3.scaleLinear().domain([0, Math.max(10, mx * 1.06)]).nice(4).domain(), tick: (v) => `${v} g`, fmt: grams, val: co2Of, pts});
+  }
+  return out;
+}
+// stacked generation by source; below it, on the same time axis, the price and the CO2 intensity in their own strips.
+// o: {H (plot height), max, u0, u1, strips (from stripsFor), which ('A' | 'B'), label}
 function stackChart(box, P, o) {
   const W = box.clientWidth || 600, m = {t: 32, r: 10, b: 24, l: 48}, SH = 84, top = m.t, bottom = top + o.H;
-  const sTop = bottom + 40, end = o.strip ? sTop + SH : bottom, H = end + m.b;
+  const strips = o.strips.map((s, i) => ({...s, top: bottom + 40 + i * (SH + 40)})), end = strips.length ? strips.at(-1).top + SH : bottom, H = end + m.b;
   const {svg, tip} = newSvg(box, W, H, o.label);
   const x = d3.scaleLinear().domain([o.u0, o.u1]).range([m.l, W - m.r]);
   const y = d3.scaleLinear().domain(sharePct ? [0, 1] : [0, o.max]).range([bottom, top]);
@@ -807,33 +826,33 @@ function stackChart(box, P, o) {
   }
   for (const b of bands) svg.append('path').attr('fill', COL[b.k] || 'var(--oth)').attr('d', b.runs.map(area).join(''));
   const names = svg.append('g').attr('pointer-events', 'none');
-  let py = null;
-  if (o.strip) {
-    svg.append('text').attr('class', 'strip-h').attr('x', 0).attr('y', sTop - 15).text('Wholesale price').append('tspan').attr('class', 'strip-u').text('  $ per MWh, not what homes pay');
-    if (o.strip === 'loading') svg.append('text').attr('x', (m.l + W - m.r) / 2).attr('y', sTop + SH / 2).attr('text-anchor', 'middle').text('Loading today\'s prices…');
+  for (const s of strips) {
+    const sTop = s.top, sEnd = sTop + SH;
+    svg.append('text').attr('class', 'strip-h').attr('x', 0).attr('y', sTop - 15).text(s.head).append('tspan').attr('class', 'strip-u').text('  ' + s.unit);
+    if (s.loading) svg.append('text').attr('x', (m.l + W - m.r) / 2).attr('y', sTop + SH / 2).attr('text-anchor', 'middle').text(s.loading);
     else {
-      py = d3.scaleLinear().domain(o.strip.dom).range([end, sTop]).clamp(true);
-      drawYAxis(svg, py, W, m.l, m.r, 3, usdTick);
+      const py = s.y = d3.scaleLinear().domain(s.dom).range([sEnd, sTop]).clamp(true);
+      drawYAxis(svg, py, W, m.l, m.r, 3, s.tick);
       if (py.domain()[0] < 0) svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', py(0)).attr('y2', py(0)).attr('stroke', 'var(--mute)');
-      priceLine(svg, P.prices, P, x, py);
+      stripLine(svg, s.pts(P), P, x, py);
     }
   }
   drawXAxis(svg, x, end, W, m.l, m.r, xTicks(P, o.u0, o.u1, W - m.l - m.r));
-  addChart({box, svg, tip, x, W, l: m.l, r: m.r, top, end, names: (avoid) => bandLabels(names, bands, x, y, m.l, W - m.r, avoid), mid: o.strip ? [bottom, sTop] : null, handles: true, which: o.which,
-    dots: (p) => { const r = o.which === 'B' ? p.rb : p.ra; return r ? [[y(sharePct ? 1 : totalOf(r))], py && r.mec != null ? [py(r.mec)] : null].filter(Boolean).map((d) => d[0]) : []; }});
+  addChart({box, svg, tip, x, W, l: m.l, r: m.r, top, end, names: (avoid) => bandLabels(names, bands, x, y, m.l, W - m.r, avoid), mid: strips.map((s, i) => [i ? strips[i - 1].top + SH : bottom, s.top]), handles: true, which: o.which,
+    dots: (p) => { const r = o.which === 'B' ? p.rb : p.ra; return r ? [[y(sharePct ? 1 : totalOf(r))], ...strips.filter((s) => s.y && s.val(r) !== null).map((s) => [s.y(s.val(r))])].map((d) => d[0]) : []; }});
 }
-// two periods' prices on one chart: solid = the first, dashed = the second
-function priceCompare(box, A, B, dom, u1) {
+// two periods' prices (or CO2) on one chart: solid = the first, dashed = the second
+function stripCompare(box, A, B, s, u1) {
   const W = box.clientWidth || 600, m = {t: 10, r: 10, b: 24, l: 48}, end = m.t + 130;
-  const {svg, tip} = newSvg(box, W, end + m.b, `Line chart of the wholesale price, ${A.label} and ${B.label}`);
-  const x = d3.scaleLinear().domain([0, u1]).range([m.l, W - m.r]), y = d3.scaleLinear().domain(dom).range([end, m.t]).clamp(true);
-  drawYAxis(svg, y, W, m.l, m.r, 4, usdTick);
-  priceLine(svg, B.prices, B, x, y, true);
-  priceLine(svg, A.prices, A, x, y);
+  const {svg, tip} = newSvg(box, W, end + m.b, `Line chart of the ${s.head.replace(/^W/, 'w')}, ${A.label} and ${B.label}`);
+  const x = d3.scaleLinear().domain([0, u1]).range([m.l, W - m.r]), y = d3.scaleLinear().domain(s.dom).range([end, m.t]).clamp(true);
+  drawYAxis(svg, y, W, m.l, m.r, 4, s.tick);
+  stripLine(svg, s.pts(B), B, x, y, true);
+  stripLine(svg, s.pts(A), A, x, y);
   // the axis names the longer period's dates (February against January); without a year, they fit both
   drawXAxis(svg, x, end, W, m.l, m.r, xTicks(A.n >= B.n ? A : B, 0, u1, W - m.l - m.r).map((k) => (A.dates.length > 1 && A.kind === 'hour' ? {...k, s: `Day ${Math.floor(k.u / 24) + 1}`} : A.kind === 'day' && !sameDates(A, B) ? {...k, s: `Day ${k.u + 1}`} : k)));
-  addChart({box, svg, tip, x, W, l: m.l, r: m.r, top: m.t, end, handles: false, which: 'P',
-    dots: (p) => [p.ra, p.rb].filter((r) => r && r.mec != null).map((r) => y(r.mec))});
+  addChart({box, svg, tip, x, W, l: m.l, r: m.r, top: m.t, end, handles: false, which: 'P', strip: s,
+    dots: (p) => [p.ra, p.rb].filter((r) => r && s.val(r) !== null).map((r) => y(s.val(r)))});
 }
 const sameDates = (A, B) => A.dates[0].slice(5) === B.dates[0].slice(5);   // the same calendar dates in two years
 
@@ -898,16 +917,16 @@ async function drawMix() {
   const desc = (p) => `Stacked chart of electricity made in ${place()} by source, ${p.label}${sharePct ? ', as shares' : ', in gigawatts'}`;
   if (!b) {
     const wait = !mi && needsMec() && !state.mecErr;
-    stackChart(box(), a, {H: 270, max, u0: live ? a.rows[0].u : 0, u1: live ? a.rows.at(-1).u : a.n - 1, which: 'A', strip: mi || (wait ? 'loading' : null), label: desc(a)});
+    stackChart(box(), a, {H: 270, max, u0: live ? a.rows[0].u : 0, u1: live ? a.rows.at(-1).u : a.n - 1, which: 'A', strips: stripsFor([a], mi, wait), label: desc(a)});
   } else {
     const u1 = Math.max(a.n, b.n) - 1;
-    [a, b].forEach((p, k) => stackChart(box(p.label), p, {H: 190, max, u0: 0, u1, which: 'AB'[k], strip: null, label: desc(p)}));
-    if (mi) {
-      const h = el$('h3', '', 'Wholesale price'), lg = el$('ul', 'keys');
-      h.append(el$('span', 'unit', ' $ per MWh, not what homes pay'));
+    [a, b].forEach((p, k) => stackChart(box(p.label), p, {H: 190, max, u0: 0, u1, which: 'AB'[k], strips: [], label: desc(p)}));
+    for (const s of stripsFor([a, b], mi, false)) {
+      const h = el$('h3', '', s.head), lg = el$('ul', 'keys');
+      h.append(el$('span', 'unit', ' ' + s.unit));
       [[a, ''], [b, 'dash']].forEach(([p, c]) => { const li = el$('li'); li.append(el$('i', c), p.label); lg.append(li); });
       el.append(h, lg);
-      priceCompare(box(), a, b, mi.dom, u1);
+      stripCompare(box(), a, b, s, u1);
     }
   }
   el.style.minHeight = '';
@@ -956,6 +975,7 @@ function drawAbout() {
   out.push(['Share (%)', 'Each source\'s part of everything made at that moment. Differences between two shares are in percentage points (pts): from 20% to 25% is 5 points.']);
   if (priceView()) out.push(['Wholesale price', `What power sells for on the grid's market, not what homes pay. $10 per megawatt-hour (MWh) is 1 cent per kilowatt-hour. ${MEC_DEF_()}`]);
   else if (g.eia) out.push(['Price', GRID === 'all' ? 'Most of the country\'s grids have wholesale markets, but there\'s no single national price.' : g.note || 'This region has no market operator that publishes wholesale prices.']);
+  out.push(['CO₂ intensity', `How much carbon dioxide power plants release for each kilowatt-hour (kWh) made: lower is cleaner. It is an estimate, not a measurement: each source's output times the average for U.S. plants in 2023 (EIA): coal ${Math.round(CO2.Coal)} grams, oil ${Math.round(CO2.Oil)}, gas ${Math.round(CO2.Gas)}, and none at the plant for nuclear, hydro, wind and solar. Building plants and producing fuel aren't counted. Neither are batteries, “${fuelName('Other')}” or imports.`]);
   out.push(['What\'s counted', `Power made here. Imports from other grids and battery charging are left out.${!g.eia && g.note ? ' ' + g.note : ''}`]);
   const std = ` Days run midnight to midnight ${GRID === 'miso' ? 'Eastern' : g.tzName} standard time${GRID === 'miso' ? ', so in winter MISO\'s day starts at 11 PM Central the evening before' : ''}.`;
   out.push(['Where it comes from', GRID === 'miso' ? `Today: MISO's live feed, every 5 minutes. Earlier days: MISO's daily market reports since January 1, 2023; the last few days' prices are preliminary for about 5 days.${std}`
@@ -1068,14 +1088,18 @@ function showTip(c, q) {
   const r = c.which === 'B' ? p.rb : p.ra;
   if (!q.ok || (c.which !== 'P' && !r)) { node.append(el$('b', '', 'No data here')); return placeTip(tip, c.x(q.ok ? p.u : q.u), c.W, c.top); }
   if (c.which === 'P') {
-    for (const [d, o] of [[V.A, p.ra], [V.B, p.rb]]) row(stamp(d, p.u, true), o && o.mec != null ? usd(o.mec) : '—');
-    if (p.ra && p.rb && p.ra.mec != null && p.rb.mec != null) row('Difference', diff(p.ra.mec, p.rb.mec, usd));
+    const oneDay = V.A.dates.length === 1 && V.B.dates.length === 1;   // the hour is the same: name the days instead
+    if (oneDay) node.append(el$('div', 'th', stamp(V.A, p.u, true)));
+    for (const [d, o] of [[V.A, p.ra], [V.B, p.rb]]) { const v = o ? c.strip.val(o) : null; row(oneDay ? d.label : stamp(d, p.u, true), v === null ? '—' : c.strip.fmt(v)); }
+    const va = p.ra ? c.strip.val(p.ra) : null, vb = p.rb ? c.strip.val(p.rb) : null;
+    if (va !== null && vb !== null) row('Difference', diff(va, vb, c.strip.fmt));
   } else {
     node.append(el$('div', 'th', stamp(P, p.u, true) + (V.kind === 'day' ? ', day\'s average' : '')));
     const tot = totalOf(r);
     row('Total', gw(tot));
     for (const k of shownFuels().reverse()) row(fuelName(k), sharePct ? pct(r[k] / tot * 100) : gw(r[k]), COL[k]);
     if (showPrice && priceView() && r.mec != null) row('Price', usd(r.mec));
+    if (showCO2 && co2Of(r) !== null) row('CO₂ per kWh', grams(co2Of(r)));
   }
   if (lastPointer === 'mouse' && visMarks().length < 2) node.append(el$('div', 'th2', 'Click to put a marker here'));
   placeTip(tip, c.x(p.u), c.W, c.top);
@@ -1108,8 +1132,8 @@ function paintMarks() {
     let from = 0;
     g.each(function (v, i) {
       const e = d3.select(this), x = xs[i], P = c.which === 'B' ? V.B : V.A;
-      // the line skips the price strip's heading
-      e.selectAll('.mk-halo,.mk-line').attr('d', `M${x},${c.handles ? 25 : c.top}V${c.mid ? c.mid[0] : c.end}` + (c.mid ? `M${x},${c.mid[1]}V${c.end}` : ''));
+      // the line skips the strips' headings
+      e.selectAll('.mk-halo,.mk-line').attr('d', `M${x},${c.handles ? 25 : c.top}` + (c.mid || []).map(([a, b]) => `V${a}M${x},${b}`).join('') + `V${c.end}`);
       e.select('.mk-dots').selectAll('circle').data(c.dots(v.p)).join('circle').attr('class', 'mk-pt').attr('r', 4).attr('cx', x).attr('cy', (y) => y);
       if (!c.handles) return;
       const h = e.select('.mkh').attr('transform', `translate(${x},14)`), r = c.which === 'B' ? v.p.rb : v.p.ra;
@@ -1155,7 +1179,8 @@ function pairRows(ra, rb, sign, avg) {
     return {name, cells: [cell(ra, g, ff), cell(rb, g, ff), ok ? (sign > 0 ? diff(vb, va, dff || ff) : diff(va, vb, dff || ff)) : '—'], ...o};
   };
   const out = [line(avg ? 'Average total' : 'Total', totalOf, gw, null, {cls: 'tot'}), ...shownFuels().reverse().map((k) => line(fuelName(k), (r) => val(r, k), f, df, {k}))];
-  if (showPrice && priceView() && [ra, rb].some((r) => r && r.mec != null)) out.push(line(avg ? 'Average price' : 'Price per MWh', (r) => r.mec, usd, null, {cls: 'sep'}));
+  if (showPrice && priceView() && [ra, rb].some((r) => r && r.mec != null)) out.push(line(avg ? 'Average price' : 'Price per MWh', (r) => r.mec, usd, null, {cls: 'sep', id: 'price'}));
+  if (showCO2) out.push(line('CO₂ per kWh', co2Of, grams, null, {cls: out.at(-1).id ? '' : 'sep', id: 'co2'}));
   return out;
 }
 function meanRow(rows) {
@@ -1186,6 +1211,10 @@ function drawRead(vis) {
       rows.push({name: one ? 'Price per MWh' : 'Average price', cells: [r.mec == null ? '—' : usd(r.mec)], wide: true, cls: 'sep'});
       if (!one) rows.push({name: {live: 'Price range', hour: 'Hourly price range', day: 'Daily price range'}[V.kind], cells: [d3.extent(pr, (q) => q.mec).map(usd).join(' to ')], wide: true});
     }
+    if (showCO2 && co2Of(r) !== null) {
+      rows.push({name: one ? 'CO₂ per kWh' : 'Average CO₂ per kWh', cells: [grams(co2Of(r))], wide: true, cls: 'sep'});
+      if (!one) rows.push({name: 'CO₂ range', cells: [d3.extent(A.rows.map(co2Of).filter((v) => v !== null)).map(grams).join(' to ')], wide: true});
+    }
     out.push(table(['', 'Power', 'Share'], rows));
   } else if (!B) {
     const [p, q] = vis.map((v) => v.p);
@@ -1202,9 +1231,10 @@ function drawRead(vis) {
       const lone = !priced(ra).length || !priced(rb).length;   // one period has no prices at all: show the other's, no difference
       if (!lone) { ma.mec = pa.length ? d3.mean(pa, (r) => r.mec) : null; mb.mec = pb.length ? d3.mean(pb, (r) => r.mec) : null; }
       const two = (name, f, ff, dff, cls) => ({name, cls, cells: [ff(f(ma)), ff(f(mb)), diff(f(ma), f(mb), dff)]});
-      const rows = pairRows(ma, mb, -1, true), price = rows.at(-1).cls === 'sep' ? rows.pop() : null;
+      const all = pairRows(ma, mb, -1, true), rows = all.filter((r) => !r.id), price = all.find((r) => r.id === 'price'), co2 = all.find((r) => r.id === 'co2');
       if (V.kind === 'day') { const e = [ra, rb].map((r) => d3.sum(r, totalOf) * .024); rows.splice(1, 0, {name: 'Total energy', cells: [twh(e[0]), twh(e[1]), diff(e[0], e[1], twh)]}); }
       rows.push(two('Wind + solar share', sum(['Wind', 'Solar']), pct, ppts, 'sep'), two('Carbon-free share', sum(['Wind', 'Solar', 'Nuclear', 'Hydro']), pct, ppts));
+      if (co2) rows.push({...co2, cls: ''});
       const ha = d3.greatest(ra, totalOf), hb = d3.greatest(rb, totalOf), name = V.kind === 'day' ? 'Busiest day' : 'Busiest hour';
       rows.push({name, cls: 'wrap', cells: [`${gw(totalOf(ha))}, ${stamp(A, ha.u)}`, `${gw(totalOf(hb))}, ${stamp(B, hb.u)}`, diff(totalOf(ha), totalOf(hb), gw)]});
       if (price) {
@@ -1318,7 +1348,7 @@ function syncControls() {
     $('pk-b-w').hidden = n === 1;
     $('day-b-prev').disabled = cmpDate <= F; $('day-b-next').disabled = cmpDate >= hi;
   }
-  $('price-tog').hidden = !priceView(); $('price-on').checked = showPrice;
+  $('price-tog').hidden = !priceView(); $('price-on').checked = showPrice; $('co2-on').checked = showCO2;
   for (const o of document.querySelectorAll('#useg button')) o.setAttribute('aria-pressed', String((o.dataset.u === 'pct') === sharePct));
   $('mix-sub').textContent = (sharePct ? 'The taller a color, the bigger that source\'s share of everything made.' : 'The taller a color, the more that source made. 1 GW (gigawatt) is about one large nuclear reactor.')
     + ` ${isToday() && !cmpOn() ? (G().eia ? 'Hourly' : 'Every 5 minutes') : n <= HOURLY_DAYS ? 'Hourly averages' : 'Daily averages'}${n <= HOURLY_DAYS ? `, ${G().tzName} time` : ''}.`;
@@ -1386,6 +1416,11 @@ for (const b of document.querySelectorAll('#useg button')) b.addEventListener('c
 $('price-on').addEventListener('change', (e) => {
   showPrice = e.target.checked;
   try { localStorage.setItem(PRICE_KEY, showPrice ? 'on' : 'off'); } catch (err) { /* private mode */ }
+  drawMix();
+});
+$('co2-on').addEventListener('change', (e) => {
+  showCO2 = e.target.checked;
+  try { localStorage.setItem(CO2_KEY, showCO2 ? 'on' : 'off'); } catch (err) { /* private mode */ }
   drawMix();
 });
 // typing a date passes through values like year 0002: take only days in range, and put the last good one back on leaving

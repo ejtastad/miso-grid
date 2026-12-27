@@ -158,6 +158,14 @@ Energy-transition charts and a live MISO grid page.
   (priceView(): EIA grids; ERCOT except today). Off: no price strip, chart or table rows, and needsMec() is false, so MISO's
   ~9 MB today price file isn't fetched until it's switched back on.
 
+### CO2 intensity (2026-12-27, user: like the price, estimated from average values per source)
+- Its own strip under the generation chart (below the price), on every grid and view; in comparisons one chart, solid / dashed. Also in
+  the tooltips, marker table and averages. Checkbox #co2-on (`showCO2`, localStorage miso-grid:co2 = on|off).
+- co2Of(row) = grams per kWh from CO2: EIA's 2023 U.S. averages at the plant (eia.gov/tools/faqs/faq.php?id=74&t=11: coal 2.31, gas 0.96,
+  oil 2.46 lb/kWh; US average 0.81 lb = 367 g), 0 for nuclear, hydro, wind, solar (as in the Carbon-free tile). Not lifecycle values
+  (scripts/quad_carbon.py uses IPCC lifecycle medians). Other and Battery are left out of both sides; MISO's Other includes hydro.
+- stripsFor() describes the strips (price, CO2); stackChart, stripCompare, the tooltip and the marker line work from that list.
+
 ### GW / % switch
 - #useg switches the generation chart between gigawatts and each source's share (`sharePct`, localStorage miso-grid:units =
   gw|pct), in every view, comparison and marker table (differences between shares are percentage points, "pts"); totals stay in
