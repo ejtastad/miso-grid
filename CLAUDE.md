@@ -171,6 +171,19 @@ Energy-transition charts and a live MISO grid page.
   (scripts/quad_carbon.py uses IPCC lifecycle medians). Other and Battery are left out of both sides; MISO's Other includes hydro.
 - stripsFor() describes the strips (price, CO2); stackChart, stripCompare, the tooltip and the marker line work from that list.
 
+### Battery strip (2026-12-29, user: show when batteries are charging)
+- Last strip under the generation chart: supply above zero (= the Battery source), charging below (lighter). Checkbox #bat-on (`showBat`,
+  localStorage miso-grid:batteries), hidden with the strip where no charging is reported for the dates (hasCharge: 0.02 GW). Hours and live = net;
+  daily averages show both supply and charging, since a day's net is about zero. Comparisons: solid / dashed lines, two pairs when daily.
+  The main chart, totals and shares still leave charging out. row.Charge = GW taken in, null = not reported (never 0).
+- Data: "c" = 24 hourly GW per day in the month files, `charge_daily` / `charge_hourly` in <grid>_history.json, `charge` parallel to `mix`
+  from the Worker. Separate keys on purpose: rows are read by position with the price last.
+- Sources: EIA's battery columns (Battery < 0) for every grid, MISO too (its sr_gfm report has supply only; update_grid_history.py's
+  add_miso_charge adds it, update_history.py keeps it). Live: MISO's feed, ERCOT Power Storage, CAISO Batteries and EIA BAT are signed.
+  CHARGE_FROM = first day each grid reported charging (CAISO 2023-01-01, ERCOT and `all` 2024-10-24, NW 2024-11-19, SE 2025-01-08, MISO
+  2025-01-16, SW 2025-03-20, FLA 2025-10-29, CAR 2025-10-31). ISO-NE, SPP, PJM, NYISO and TVA report none.
+  `--charge-only` re-reads all of EIA's files and changes nothing but the charging.
+
 ### GW / % switch
 - #useg switches the generation chart between gigawatts and each source's share (`sharePct`, localStorage miso-grid:units =
   gw|pct), in every view, comparison and marker table (differences between shares are percentage points, "pts"); totals stay in

@@ -13,7 +13,7 @@
 // Shape of each grid (times are UTC milliseconds, power in GW, prices in $/MWh):
 //   {fuels: [...], mix: [[t, gw per fuel...]], load: [[t, actual|null, forecast|null]],
 //    ws: [[t, windActual, windFcst, solarActual, solarFcst]] | null, hubs: [[name, price]],
-//    mec: [[t, v]], snap: {demand, peak, mec, flow}, at: t}
+//    charge: [gw | null per mix row] (batteries charging; only where the source reports it), mec: [[t, v]], snap: {demand, peak, mec, flow}, at: t}
 // MISO itself carries only {mec}: the page reads MISO's own API directly for everything else.
 
 const UA = {'User-Agent': 'Mozilla/5.0 (compatible; miso-grid page proxy; github.com/ejtastad/miso-grid)'};
@@ -207,6 +207,7 @@ function mergeDay(old, add, now, z) {
   return [...by.values()].filter((r) => z.date(r[0]) === today).sort((a, b) => a[0] - b[0]);
 }
 const gw = (v) => r1(Math.max(0, +v || 0) / 1000);
+const chargeOf = (net) => r1(Math.max(0, -net) / 1000);   // batteries' net output in MW -> GW of charging
 // hourly averages of [t, v] points (time = start of the hour)
 function hourly(pts) {
   const by = new Map();
@@ -248,7 +249,7 @@ async function caiso(now, prev) {
 
   const [fh, ...frows] = g(fs);
   let imp = null;
-  const mix = [];
+  const mix = [], charge = [], iB = fh.indexOf('Batteries');
   for (const r of frows) {
     if (!r[0] || r.length < fh.length) continue;
     const v = Object.fromEntries(CA_FUELS.map((k) => [k, 0]));
@@ -258,6 +259,7 @@ async function caiso(now, prev) {
     const t = loc(r[0]);
     if (t > now) continue;
     mix.push([t, ...CA_FUELS.map((k) => r1(v[k] / 1000))]);
+    charge.push(iB < 0 || r[iB] === '' ? null : chargeOf(+r[iB]));
     const ii = fh.indexOf('Imports'); if (ii >= 0 && r[ii] !== '') imp = +r[ii];
   }
   const [dh, ...drows] = g(dm), iDA = dh.indexOf('Day ahead forecast'), iCur = dh.indexOf('Current demand');
@@ -282,7 +284,7 @@ async function caiso(now, prev) {
   let mec = [...mecBy].sort((a, b) => a[0] - b[0]).map(([t, v]) => [t, r2(v)]);
   let hubs = [...last].map(([n, [, v]]) => [CA_HUBS[n] || n, r2(v)]).sort((a, b) => b[1] - a[1]);
   if (!mec.length && prev) ({mec, hubs} = prev);
-  return {fuels: CA_FUELS, mix, load, ws: null, hubs, mec,
+  return {fuels: CA_FUELS, mix, charge, load, ws: null, hubs, mec,
     snap: {demand: act.length ? act.at(-1)[1] : undefined, peak: fc.length ? Math.max(...fc.filter(([t]) => PT.date(t) === day).map((q) => q[1])) : undefined,
       mec: mec.length ? mec.at(-1)[1] : undefined, flow: imp === null ? undefined : -imp}};
 }
@@ -304,13 +306,15 @@ async function ercot(now, prev) {
   if (!fm || !sd || !ws) {
     const keep = prev && CT.date(prev.at || 0) === day ? prev : {mix: [], load: [], ws: null, snap: {}};
     const part = await ercotParts(fm || {data: {}}, sd || {data: []}, ws, spp, day, prev);
-    return {...part, mix: fm ? part.mix : keep.mix, load: sd ? part.load : keep.load, ws: ws ? part.ws : keep.ws,
+    return {...part, mix: fm ? part.mix : keep.mix, charge: fm ? part.charge : keep.charge, load: sd ? part.load : keep.load, ws: ws ? part.ws : keep.ws,
       snap: {...part.snap, ...(sd ? {} : {demand: keep.snap.demand, peak: keep.snap.peak})}, warn: 'failed: ' + failed.join(', ')};
   }
   return {...(await ercotParts(fm, sd, ws, spp, day, prev)), ...(failed.length ? {warn: 'failed: ' + failed.join(', ')} : {})};
 }
 async function ercotParts(fm, sd, ws, spp, day, prev) {
+  const net = new Map();   // batteries' net output
   const mix = Object.entries((fm.data || {})[day] || {}).map(([ts, f]) => {
+    if (f['Power Storage']) net.set(isoOff(ts), +f['Power Storage'].gen || 0);
     const v = Object.fromEntries(ER_FUELS.map((k) => [k, 0]));
     for (const [name, o] of Object.entries(f)) if (ER_FUEL[name]) v[ER_FUEL[name]] += Math.max(0, +o.gen || 0);
     return [isoOff(ts), ...ER_FUELS.map((k) => r1(v[k] / 1000))];
@@ -331,7 +335,7 @@ async function ercotParts(fm, sd, ws, spp, day, prev) {
   let hubs = lastRow ? Object.entries(ER_HUBS).map(([k, n]) => [n, r2(+lastRow[k])]).filter((h) => isFinite(h[1])).sort((a, b) => b[1] - a[1]) : [];
   if (!pts.length && prev) ({mec: pts, hubs} = prev);   // keep the last prices if the feed failed
   const fcToday = fc.map((q) => q[1]);
-  return {fuels: ER_FUELS, mix, load, ws: wsRows, hubs, mec: pts.sort((a, b) => a[0] - b[0]),
+  return {fuels: ER_FUELS, mix, charge: mix.map(([t]) => (net.has(t) ? chargeOf(net.get(t)) : null)), load, ws: wsRows, hubs, mec: pts.sort((a, b) => a[0] - b[0]),
     snap: {demand: act.length ? act.at(-1)[1] : undefined, peak: fcToday.length ? Math.max(...fcToday, ...act.map((q) => q[1])) : undefined,
       mec: pts.length ? pts.at(-1)[1] : undefined}};
 }
@@ -452,15 +456,17 @@ function eiaOne(region) {
     const start = now - 36 * 3600000;
     const [fuel, reg, cb] = await Promise.all([eiaGet(env, 'fuel-type-data', region, [], start),
       eiaGet(env, 'region-data', region, ['D', 'DF', 'TI'], start), region === 'US48' ? cisoBattery(env, start) : null]);
-    const by = new Map();
+    const by = new Map(), net = new Map(cb || []);   // net: batteries' output less charging, CAISO's included in US48
     for (const r of fuel) {
       const k = EIA_FUEL[r.fueltype], t = eiaT(r.period);
       if (!k || isNaN(t) || r.value === null) continue;
+      if (r.fueltype === 'BAT') net.set(t, (net.get(t) || 0) + (+r.value || 0));
       if (!by.has(t)) by.set(t, Object.fromEntries(EIA_FUELS.map((f) => [f, 0])));
       addFuel(by.get(t), r, cb ? cb.get(t) : undefined);
     }
     // the last 24 hours reported (EIA runs hours behind, so "today" may be nearly empty)
     const times = [...by.keys()].sort((a, b) => a - b), last = times.at(-1);
+    for (const [t, v] of net) if (by.has(t)) by.get(t).Battery = Math.max(0, v);   // as in the history: supply or charging, never both
     const mix = times.filter((t) => t > last - 24 * 3600000).map((t) => [t, ...EIA_FUELS.map((f) => r1(by.get(t)[f] / 1000))]);
     const ser = (type) => reg.filter((r) => r.type === type && r.value !== null).map((r) => [eiaT(r.period), +r.value]);
     const d = ser('D'), df = ser('DF'), ti = ser('TI');
@@ -468,7 +474,7 @@ function eiaOne(region) {
     const load = [...d.filter(([t]) => t >= from).map(([t, v]) => [t, r1(v / 1000), null]),
       ...df.filter(([t]) => t >= from).map(([t, v]) => [t, null, r1(v / 1000)])].sort((a, b) => a[0] - b[0]);
     const dfNext = df.filter(([t]) => t > (d.length ? d.at(-1)[0] : 0));
-    return {fuels: EIA_FUELS, mix, load, ws: null, hubs: [], mec: [], hourly: true,
+    return {fuels: EIA_FUELS, mix, charge: mix.map(([t]) => (net.has(t) ? chargeOf(net.get(t)) : null)), load, ws: null, hubs: [], mec: [], hourly: true,
       snap: {demand: d.length ? d.at(-1)[1] : undefined, peak: df.length ? Math.max(...df.filter(([t]) => t >= from).map((q) => q[1])) : undefined,
         flow: ti.length ? ti.at(-1)[1] : undefined, latest: last}};   // EIA's interchange: positive = net exports
   };

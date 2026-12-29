@@ -18,6 +18,7 @@ Also writes "all" (the Lower 48: the sum of EIA's 13 regions) with each region's
 Usage: python scripts/update_grid_history.py          # the current six-month file (+ the previous one early in a half)
        python scripts/update_grid_history.py --all    # every file since 2023 (first run / rebuild)
        python scripts/update_grid_history.py --prices-only   # no EIA files: only fill in missing prices
+       python scripts/update_grid_history.py --charge-only   # every file since 2023, but only adds battery charging
        add --only all (or --only nyiso,all) to write just those grids
 """
 import csv
@@ -67,6 +68,12 @@ SRC = [("from Coal", "Coal"), ("from Natural Gas", "Gas"), ("from Nuclear", "Nuc
 # CAISO reports its batteries to EIA as "Other Fuel Sources" (its Battery Storage column is empty; the hourly values
 # match CAISO's own battery figures, +8 GW in the evening, -10 GW charging at midday); every other authority uses Battery
 OTHER_IS_BATTERY = {"CISO"}
+# Battery charging (GW, positive) is kept beside the generation, as "c" in the month files and charge_* in the summaries:
+# the hours when the grid's battery net is below zero. From the first full day each grid reported charging; None before
+# that and where nothing was reported. ISO-NE, SPP, PJM, NYISO and Tennessee Valley report no charging. "all" starts
+# with ERCOT: before that only CAISO's was reported.
+CHARGE_FROM = {g: date.fromisoformat(d) for g, d in {"caiso": "2023-01-01", "ercot": "2024-10-24", "miso": "2025-01-16",
+               "nw": "2024-11-19", "sw": "2025-03-20", "se": "2025-01-08", "car": "2025-10-31", "fla": "2025-10-29", "all": "2024-10-24"}.items()}
 
 
 # ---------- prices: {date: {hour index: mec}} in the grid's standard time ----------
@@ -286,6 +293,7 @@ def read_file(text, acc):
     want = {}
     for g, (kind, code, _) in GRIDS.items():
         want.setdefault((kind, code), []).append(g)
+    want[("ba", "MISO")] = ["miso"]          # only for its battery charging: MISO's own reports have none
     bas = acc.get("_ba")
     for row in r:
         gs = want.get(("ba", row[ba_i]), []) + want.get(("region", row[reg_i]), [])
@@ -298,8 +306,11 @@ def read_file(text, acc):
         for i, fuel, other in cols:
             v = num(row[i])
             if v is not None:
-                vals["Battery" if bat and other else fuel] += v
+                k = "Battery" if bat and other else fuel
+                vals[k] += v
                 seen = True
+                if k == "Battery":
+                    vals["_bat"] = 1
         if not seen:
             continue
         if bas is not None and row[reg_i] in REGION_CODES:
@@ -319,6 +330,40 @@ def days_of(hours, std):
         by[start.date()][start.hour] = [round(max(0.0, v[f]) / 1000, 2) for f in FUELS]
     # a region's hour counts only if as many of its authorities reported as usually do
     return {d: [hs[i] for i in range(24)] for d, hs in by.items() if len(hs) == 24}
+
+
+def charge_of(hours, std, g):
+    """{date: [24 hourly GW of battery charging, None where unknown]}"""
+    since, by = CHARGE_FROM.get(g), {}
+    for t_end, v in hours.items():
+        start = t_end - timedelta(hours=1 + std)
+        if since and start.date() >= since and v.get("_bat"):
+            by.setdefault(start.date(), [None] * 24)[start.hour] = round(max(0.0, -v["Battery"]) / 1000, 2)
+    return by
+
+
+def charge_summary(every):
+    """The summaries' charging, from the month files' days: daily averages, and the last days by the hour."""
+    ds = sorted(every)
+    known = {d: [x for x in every[d].get("c", []) if x is not None] for d in ds}
+    out = {"charge_daily": {d: round(sum(v) / len(v), 3) for d, v in known.items() if len(v) >= 20},
+           "charge_hourly": {d: every[d]["c"] for d in ds[-HOURLY_DAYS:] if known[d]}}
+    return out if out["charge_daily"] else {}
+
+
+def add_miso_charge(charge):
+    """MISO's files are written by update_history.py; only the charging is added here."""
+    every = {}
+    for p in sorted((DATA / "hourly").glob("*.json")):
+        m = json.loads(p.read_text())
+        for d, rec in m["days"].items():
+            if date.fromisoformat(d) in charge:
+                rec["c"] = charge[date.fromisoformat(d)]
+        save(p, m)
+        every.update(m["days"])
+    p = DATA / "miso_history.json"
+    m = json.loads(p.read_text())
+    save(p, {**m, **charge_summary(every)})
 
 
 def counts_ok(hours):
@@ -379,9 +424,10 @@ def main():
     all_files = "--all" in sys.argv
     today = datetime.now(timezone.utc).date()
     only = sys.argv[sys.argv.index("--only") + 1].split(",") if "--only" in sys.argv else None
-    acc = {g: defaultdict(lambda: defaultdict(float)) for g in GRIDS}
+    acc = {g: defaultdict(lambda: defaultdict(float)) for g in [*GRIDS, "miso"]}
     acc["_ba"] = defaultdict(dict)   # (region, balancing authority) -> utc hour -> {fuel: MW}
-    prices_only = "--prices-only" in sys.argv
+    prices_only, charge_only = "--prices-only" in sys.argv, "--charge-only" in sys.argv
+    all_files = all_files or charge_only
     for name in [] if prices_only else halves(all_files, today):
         print("reading", name, flush=True)
         read_file(fetch(name), acc)
@@ -390,7 +436,8 @@ def main():
     for g, (_, code, std) in GRIDS.items():
         if only and g not in only:
             continue
-        days = days_of(counts_ok(acc[g]), std)
+        ok = counts_ok(acc[g])
+        days, charge = days_of(ok, std), charge_of(ok, std, g)
         days = {d: h for d, h in days.items() if d >= HISTORY_START and (cutoff is None or d >= cutoff)}
         # merge into the hourly month files (older days stay as they are)
         months = defaultdict(dict)
@@ -400,13 +447,17 @@ def main():
             p = DATA / "hourly" / g / f"{mo}.json"
             old = json.loads(p.read_text())["days"] if p.exists() else {}
             for d, h in new.items():
-                was = old.get(d)                     # keep prices already filled in
+                was, c = old.get(d), charge.get(date.fromisoformat(d))   # keep prices already filled in
+                if charge_only:
+                    if was and c:
+                        was["c"] = c
+                    continue
                 old[d] = {"ms": was["ms"] if was else 0,
-                          "h": [row + [was["h"][i][-1] if was else None] for i, row in enumerate(h)]}
+                          "h": [row + [was["h"][i][-1] if was else None] for i, row in enumerate(h)], **({"c": c} if c else {})}
             save(p, {"month": mo, "fuels": FUELS, "columns": FUELS + ["mec"],
                      "time": f"24 rows per day, hour ending 1-24, local standard time (UTC-{std}); ms = price status",
                      "days": dict(sorted(old.items()))})
-        if g in PRICE_SOURCES:
+        if g in PRICE_SOURCES and not charge_only:
             fill_prices(g, std, all_files)
         # the summary file is rebuilt from every month file, so a partial run never loses old days
         every = {}
@@ -423,7 +474,7 @@ def main():
                 "time": f"days and hour ending in local standard time (UTC-{std})",
                 "fuels": FUELS, "daily_columns": ["date"] + FUELS + ["mec", "mec_status"],
                 "hourly_columns": ["date", "hour_ending"] + FUELS + ["mec"],
-                "daily": daily, "hourly": hourly, "hourly_files": f"data/hourly/{g}/YYYY-MM.json has every day's hours"}
+                "daily": daily, "hourly": hourly, "hourly_files": f"data/hourly/{g}/YYYY-MM.json has every day's hours", **charge_summary(every)}
         p = DATA / f"{g}_history.json"
         old = json.loads(p.read_text()) if p.exists() else {}
         old.pop("updated", None)
@@ -431,11 +482,13 @@ def main():
             save(p, {"updated": stamp, **hist})
         print(f"{g}: {len(ds)} days, {ds[0] if ds else '-'} to {ds[-1] if ds else '-'}")
 
+    if not prices_only and (not only or "miso" in only):
+        add_miso_charge(charge_of(acc["miso"], ALL_STD, "miso"))
     if not prices_only and (not only or "all" in only):
-        build_all(acc, cutoff, stamp)
+        build_all(acc, cutoff, stamp, charge_only)
 
 
-def build_all(acc, cutoff, stamp):
+def build_all(acc, cutoff, stamp, charge_only=False):
     """The Lower 48: every region's utilities summed, hour by hour; plus each region's daily average.
     Utilities sometimes skip hours or days; each skipped hour takes the utility's value at the same hour on the
     nearest day it reported (up to FILL_DAYS away), so one utility's gap doesn't drop the whole country's day;
@@ -468,7 +521,8 @@ def build_all(acc, cutoff, stamp):
             for f, x in v.items():
                 dst[f] += x
     common = hours
-    total = {t: {f: sum(reg[g][t][f] for g in REGIONS) for f in FUELS} for t in common}
+    total = {t: {f: sum(reg[g][t][f] for g in REGIONS) for f in [*FUELS, "_bat"]} for t in common}
+    charge = charge_of(total, ALL_STD, "all")
     days = {d: h for d, h in days_of(total, ALL_STD).items() if d >= HISTORY_START and (cutoff is None or d >= cutoff)}
     per = {g: days_of({t: reg[g][t] for t in common}, ALL_STD) for g in REGIONS}
     months = defaultdict(dict)
@@ -478,8 +532,13 @@ def build_all(acc, cutoff, stamp):
         p = DATA / "hourly" / "all" / f"{mo}.json"
         old = json.loads(p.read_text()) if p.exists() else {"days": {}, "regions": {}}
         for d, h in new.items():
-            old["days"][d] = {"ms": 0, "h": [row + [None] for row in h]}
             dd = date.fromisoformat(d)
+            c = {"c": charge[dd]} if dd in charge else {}
+            if charge_only:
+                if d in old["days"]:
+                    old["days"][d].update(c)
+                continue
+            old["days"][d] = {"ms": 0, "h": [row + [None] for row in h], **c}
             old["regions"][d] = {g: [round(sum(r[i] for r in per[g][dd]) / 24, 2) for i in range(len(FUELS))] for g in REGIONS}
         save(p, {"month": mo, "fuels": FUELS, "columns": FUELS + ["mec"],
                  "time": f"24 rows per day, hour ending 1-24, Eastern standard time (UTC-{ALL_STD}); no prices",
@@ -501,7 +560,7 @@ def build_all(acc, cutoff, stamp):
             "fuels": FUELS, "daily_columns": ["date"] + FUELS + ["mec", "mec_status"],
             "hourly_columns": ["date", "hour_ending"] + FUELS + ["mec"],
             "daily": daily, "hourly": hourly, "hourly_files": "data/hourly/all/YYYY-MM.json has every day's hours and each region's daily average",
-            "regions": {"week": window(7), "month": window(30), "year": window(365)}}
+            "regions": {"week": window(7), "month": window(30), "year": window(365)}, **charge_summary(every)}
     p = DATA / "all_history.json"
     old = json.loads(p.read_text()) if p.exists() else {}
     old.pop("updated", None)
