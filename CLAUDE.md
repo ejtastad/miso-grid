@@ -155,8 +155,8 @@ Energy-transition charts and a live MISO grid page.
   Measured on Cloudflare (wrangler tail): 4-11 ms per run, 25+ ms on the first run after a deploy; all
   finished "ok", so the 10 ms limit isn't enforced run by run. New cron schedules took ~10 minutes to start. Local runner without wrangler: node worker/dev/local.mjs 8787, page with
   ?proxy=http://127.0.0.1:8787 (honoured only on localhost). Deploy steps in worker/README.md.
-- Not built yet: PJM's live 5-minute data and prices (needs its Data Miner key, which the user is
-  requesting), SPP prices (portal blocks Cloudflare).
+- Not built yet: PJM's live 5-minute data and prices (PJM's terms don't let its Data Miner data be
+  republished on a public page without permission; the page says so), SPP prices (portal blocks Cloudflare).
 
 ### Price switch
 - The "Price" checkbox (#price-on, `showPrice`, localStorage miso-grid:price = on|off), hidden where the view has no prices
@@ -205,6 +205,11 @@ Energy-transition charts and a live MISO grid page.
   navigator.share get the share sheet (Save Image), others a plain download. In-app browsers (IN_APP: X, Facebook, Instagram, LinkedIn, TikTok, Snapchat, Line, Android "; wv)") drop downloads, so there the dialog shows the image as a data URL (hold to save) and says to open the page in a browser. The click that ends a long press is
   swallowed so it doesn't also open a day or a grid.
 
+- Every other card and tile (2026-12-29, user: same treatment for all tiles): small tiles save as one square with a big number, on any
+  screen (tileShot). Cards on narrow screens are 2160 px squares (cardShots, CARD_SHOTS): wind/solar, demand, hub prices and the region map one
+  image; plant map and region bars two, the second a table (capacity by fuel; power, wind + solar and carbon-free share per region).
+  drawLines, drawHubs, paintRegions and drawMap take the element and height, so a new card needs only a CARD_SHOTS entry. Text that only
+  makes sense on the page (click, point at) goes in a .act span, left out of every image.
 - Generation card on narrow screens (under 900 px, where chart and table stack; 2026-12-29, user: one very tall image doesn't share
   well): square images instead, 2160 px (squareShots / buildShots). They are drawn again off screen (.shots) with the page's own
   chart functions, V swapped for the moment and restored in the same tick: 1 = chart(s) with a colour key that carries each source's
