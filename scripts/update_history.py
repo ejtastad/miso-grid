@@ -172,7 +172,7 @@ def main():
            "hourly": [[k, h + 1] + hours[k]["h"][h] for k in keep for h in range(24)],
            "hourly_files": "data/hourly/YYYY-MM.json has every day's hours"}
     # battery charging (and "c" in the month files) is added by update_grid_history.py from EIA's data; keep it
-    out.update({k: old[k] for k in ("charge_daily", "charge_hourly") if k in old})
+    out.update({k: old[k] for k in ("charge_daily", "charge_hourly", "supply_hourly", "battery_usd") if k in old})
     changed = save(OUT, out, stamp=True)
     HOURLY_DIR.mkdir(parents=True, exist_ok=True)
     for month in sorted({k[:7] for k in hours}):

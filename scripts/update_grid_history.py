@@ -332,38 +332,56 @@ def days_of(hours, std):
     return {d: [hs[i] for i in range(24)] for d, hs in by.items() if len(hs) == 24}
 
 
-def charge_of(hours, std, g):
-    """{date: [24 hourly GW of battery charging, None where unknown]}"""
+def charge_of(hours, std, g, sign=-1):
+    """{date: [24 hourly GW of battery charging (sign 1: of supply), None where unknown]}"""
     since, by = CHARGE_FROM.get(g), {}
     for t_end, v in hours.items():
         start = t_end - timedelta(hours=1 + std)
         if since and start.date() >= since and v.get("_bat"):
-            by.setdefault(start.date(), [None] * 24)[start.hour] = round(max(0.0, -v["Battery"]) / 1000, 2)
+            by.setdefault(start.date(), [None] * 24)[start.hour] = round(max(0.0, sign * v["Battery"]) / 1000, 2)
     return by
 
 
-def charge_summary(every):
-    """The summaries' charging, from the month files' days: daily averages, and the last days by the hour."""
+def battery_usd(rec, ib):
+    """[cost of the power batteries took in, value of what they supplied], $ for the day at each hour's wholesale price;
+    None unless at least 20 hours have both a price and charging data. Hourly, because batteries charge when power is
+    cheap: a day's average price would hide that."""
+    supply = rec.get("s") or [r[ib] for r in rec["h"]]
+    hs = [(c, b, r[-1]) for c, b, r in zip(rec.get("c", []), supply, rec["h"]) if c is not None and r[-1] is not None]
+    if len(hs) < 20:
+        return None
+    return [round(sum(c * p for c, _, p in hs) * 1000), round(sum(b * p for _, b, p in hs) * 1000)]
+
+
+def charge_summary(every, fuels=FUELS):
+    """The summaries' charging, from the month files' days: daily averages, the last days by the hour, and daily $."""
     ds = sorted(every)
     known = {d: [x for x in every[d].get("c", []) if x is not None] for d in ds}
     out = {"charge_daily": {d: round(sum(v) / len(v), 3) for d, v in known.items() if len(v) >= 20},
            "charge_hourly": {d: every[d]["c"] for d in ds[-HOURLY_DAYS:] if known[d]}}
+    if any("s" in every[d] for d in ds):
+        out["supply_hourly"] = {d: every[d]["s"] for d in ds[-HOURLY_DAYS:] if "s" in every[d]}
+    usd = {d: u for d in ds if (u := battery_usd(every[d], fuels.index("Battery")))}
+    if usd:
+        out["battery_usd"] = usd
     return out if out["charge_daily"] else {}
 
 
-def add_miso_charge(charge):
-    """MISO's files are written by update_history.py; only the charging is added here."""
+def add_miso_charge(charge, supply):
+    """MISO's files are written by update_history.py; only the charging is added here, and "s", EIA's battery supply:
+    the dollar totals need both from one source (MISO's own report gives supply that is higher than EIA's net, so with
+    EIA's charging the batteries would put out more than they took in)."""
     every = {}
     for p in sorted((DATA / "hourly").glob("*.json")):
         m = json.loads(p.read_text())
         for d, rec in m["days"].items():
             if date.fromisoformat(d) in charge:
-                rec["c"] = charge[date.fromisoformat(d)]
+                rec["c"], rec["s"] = charge[date.fromisoformat(d)], supply[date.fromisoformat(d)]
         save(p, m)
         every.update(m["days"])
     p = DATA / "miso_history.json"
     m = json.loads(p.read_text())
-    save(p, {**m, **charge_summary(every)})
+    save(p, {**m, **charge_summary(every, m["fuels"])})
 
 
 def counts_ok(hours):
@@ -483,7 +501,7 @@ def main():
         print(f"{g}: {len(ds)} days, {ds[0] if ds else '-'} to {ds[-1] if ds else '-'}")
 
     if not prices_only and (not only or "miso" in only):
-        add_miso_charge(charge_of(acc["miso"], ALL_STD, "miso"))
+        add_miso_charge(charge_of(acc["miso"], ALL_STD, "miso"), charge_of(acc["miso"], ALL_STD, "miso", 1))
     if not prices_only and (not only or "all" in only):
         build_all(acc, cutoff, stamp, charge_only)
 

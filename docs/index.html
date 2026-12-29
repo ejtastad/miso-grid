@@ -571,6 +571,15 @@ const co2Of = (r) => { let g = 0, n = 0; for (const k in CO2) { const v = r[k] |
 // batteries: the Battery source is what they supply; row.Charge is what they take in (GW; null where it isn't reported)
 const chargeOf = (r) => (r.Charge === undefined ? null : r.Charge);
 const hasCharge = (P) => P.rows.some((r) => chargeOf(r) >= .02);
+// dollars: what the power batteries took in cost and what they supplied was worth, each at that moment's wholesale price.
+// Supply = EIA's figure for MISO's past days, the same source as their charging. h = the row's length in hours; a daily row has the sums over its hours from the history file instead
+const setUsd = (r, h) => {
+  if (chargeOf(r) !== null && r.mec != null) { r.cost = r.Charge * r.mec * 1000 * h; r.worth = (r.Supply ?? r.Battery ?? 0) * r.mec * 1000 * h; }
+  return r;
+};
+const costed = (r) => r.cost != null;
+const money = (v, m, long) => (v < 0 && Math.round(Math.abs(v) / (m ? 1e5 : 1e3)) ? '−' : '') + '$' + (m ? (Math.abs(v) / 1e6).toFixed(1) + (long ? ' million' : 'M') : Math.round(Math.abs(v) / 1e3).toLocaleString() + (long ? ',000' : 'K')).replace(/^0(,000|K)$/, '0');
+const USD_ROWS = [['Battery charging cost (est.)', (r) => r.cost], ['Battery supply value (est.)', (r) => r.worth]];
 const batteries = () => showBat && [V.A, V.B].some((P) => P && hasCharge(P));
 const priced = (rows) => rows.filter((r) => r.mec !== null && r.mec !== undefined);
 
@@ -647,6 +656,7 @@ function livePeriod() {
     const q = mec.length ? mec[d3.bisectCenter(ts, +r.t)] : null;
     return {...r, date: today, mec: q && Math.abs(q.t - r.t) <= 450000 ? q.v : null};
   });
+  rows.forEach((r, i) => setUsd(r, i + 1 < rows.length ? Math.min(rows[i + 1].t - r.t, 15 * 60000) / HR : 1 / 12));
   return finish({kind: 'live', rows, prices: mec.map((p) => ({u: +p.t, v: p.v})), t0: +src[0].t, dates: [today], partial: true, label: 'Today so far'});
 }
 function todayHours() {   // today averaged into hours, to line up with another day
@@ -654,7 +664,7 @@ function todayHours() {   // today averaged into hours, to line up with another 
   const put = (t, f) => { const i = Math.floor((t - base) / HR); if (i >= 0 && i < 24) f(acc[i]); };
   for (const r of state.mix) put(r.t, (a) => a.rs.push(r));
   for (const p of state.mecToday || []) put(p.t, (a) => a.p.push(p.v));
-  return acc.map((a) => a.rs.length && {...Object.fromEntries(GEN.map((k) => [k, d3.mean(a.rs, (r) => r[k])])), mec: a.p.length ? d3.mean(a.p) : null, Charge: d3.mean(a.rs, chargeOf) ?? null});
+  return acc.map((a, i) => a.rs.length && {part: a.rs.at(-1).t - base - i * HR < 50 * 60000, ...Object.fromEntries(GEN.map((k) => [k, d3.mean(a.rs, (r) => r[k])])), mec: a.p.length ? d3.mean(a.p) : null, Charge: d3.mean(a.rs, chargeOf) ?? null});
 }
 async function datesPeriod(dates) {
   const today = todayEst(), L = lastDay(), hourly = dates.length <= HOURLY_DAYS, rows = [];
@@ -665,17 +675,17 @@ async function datesPeriod(dates) {
     if (dm) for (const r of state.hist.hourly) { if (!recent.has(r[0])) recent.set(r[0], []); recent.get(r[0])[r[1] - 1] = r.slice(2); }
     const recs = await Promise.all(dates.map(async (s) => {
       if (s === today && !G().eia) return state.mix ? {h: todayHours()} : null;
-      if (recent.has(s)) return {h: recent.get(s), c: (state.hist.charge_hourly || {})[s], fuels: state.hist.fuels, ms: dm.get(s) && dm.get(s).at(-1)};
+      if (recent.has(s)) return {h: recent.get(s), c: (state.hist.charge_hourly || {})[s], s: (state.hist.supply_hourly || {})[s], fuels: state.hist.fuels, ms: dm.get(s) && dm.get(s).at(-1)};
       if (dm && !dm.has(s)) return null;
       const mo = await getMonth(s.slice(0, 7)), rec = mo && mo.days[s];
       if (!rec) { if (dm || !mo) failed = true; return null; }
-      return {h: rec.h, c: rec.c, fuels: mo.fuels, ms: rec.ms};
+      return {h: rec.h, c: rec.c, s: rec.s, fuels: mo.fuels, ms: rec.ms};
     }));
     recs.forEach((rec, d) => rec && rec.h.forEach((r, h) => {
       if (!r) return;
-      const o = {t: hourOf(dates[d], h), i: d * 24 + h, date: dates[d], ms: rec.ms, mec: rec.fuels ? r.at(-1) : r.mec, Charge: (rec.fuels ? rec.c && rec.c[h] : r.Charge) ?? null};
+      const o = {t: hourOf(dates[d], h), i: d * 24 + h, date: dates[d], ms: rec.ms, mec: rec.fuels ? r.at(-1) : r.mec, Charge: (rec.fuels ? rec.c && rec.c[h] : r.Charge) ?? null, Supply: rec.s ? rec.s[h] : null};
       for (const k of GEN) o[k] = rec.fuels ? r[rec.fuels.indexOf(k)] ?? 0 : r[k];
-      rows.push(o);
+      rows.push(r.part ? o : setUsd(o, 1));   // an hour still under way would count as a whole one
     }));
   } else {
     dates.forEach((s, i) => {
@@ -683,6 +693,7 @@ async function datesPeriod(dates) {
       if (!r) return;
       const o = {t: noonOf(s), i, date: s, ms: r.at(-1), mec: r.at(-2), Charge: (state.hist.charge_daily || {})[s] ?? null};
       for (const k of GEN) o[k] = r[1 + state.hist.fuels.indexOf(k)] ?? 0;
+      [o.cost, o.worth] = (state.hist.battery_usd || {})[s] || [null, null];
       rows.push(o);
     });
   }
@@ -1028,7 +1039,7 @@ function drawAbout() {
   if (priceView()) out.push(['Wholesale price', `What power sells for on the grid's market, not what homes pay. $10 per megawatt-hour (MWh) is 1 cent per kilowatt-hour. ${MEC_DEF_()}`]);
   else if (g.eia) out.push(['Price', GRID === 'all' ? 'Most of the country\'s grids have wholesale markets, but there\'s no single national price.' : g.note || 'This region has no market operator that publishes wholesale prices.']);
   out.push(['CO₂ intensity', `How much carbon dioxide power plants release for each kilowatt-hour (kWh) made: lower is cleaner. It is an estimate, not a measurement: each source's output times the average for U.S. plants in 2023 (EIA): coal ${Math.round(CO2.Coal)} grams, oil ${Math.round(CO2.Oil)}, gas ${Math.round(CO2.Gas)}, and none at the plant for nuclear, hydro, wind and solar. Building plants and producing fuel aren't counted. Neither are batteries, “${fuelName('Other')}” or imports.`]);
-  if (V && [V.A, V.B].some((P) => P && hasCharge(P))) out.push(['Batteries', `Batteries store power made at other times. Above zero they are supplying the grid; below zero they are charging. Longer periods show each day's average of both. ${GRID === 'miso' || g.eia ? 'Past charging' : 'Earlier days\' charging'} comes from EIA's hourly data, which utilities began to fill in at different times${GRID === 'caiso' ? '' : ' from late 2024 on'}${GRID === 'all' || g.eia ? ', and some still don\'t' : ''}.`]);
+  if (V && [V.A, V.B].some((P) => P && hasCharge(P))) out.push(['Batteries', `Batteries store power made at other times. Above zero they are supplying the grid; below zero they are charging. Longer periods show each day's average of both. ${priceView() ? 'Charging cost is what the power they took in would cost at the wholesale price at the time; supply value is what the power they put back would sell for at the same prices. Both are totals for the dates shown, and estimates: real batteries are paid prices at their own location, and earn from other services too. When prices fall below zero, charging can cost less than nothing. ' : ''}${GRID === 'miso' || g.eia ? 'Past charging' : 'Earlier days\' charging'} comes from EIA's hourly data, which utilities began to fill in at different times${GRID === 'caiso' ? '' : ' from late 2024 on'}${GRID === 'all' || g.eia ? ', and some still don\'t' : ''}.`]);
   out.push(['What\'s counted', `Power made here. Imports from other grids and battery charging are left out of the main chart.${!g.eia && g.note ? ' ' + g.note : ''}`]);
   const std = ` Days run midnight to midnight ${GRID === 'miso' ? 'Eastern' : g.tzName} standard time${GRID === 'miso' ? ', so in winter MISO\'s day starts at 11 PM Central the evening before' : ''}.`;
   out.push(['Where it comes from', GRID === 'miso' ? `Today: MISO's live feed, every 5 minutes. Earlier days: MISO's daily market reports since January 1, 2023; the last few days' prices are preliminary for about 5 days.${std}`
@@ -1252,6 +1263,12 @@ function apart(p, q) {
   const min = Math.round(ms / 60000), d = Math.floor(min / 1440), h = Math.floor(min % 1440 / 60), mi = min % 60;
   return [d && plural(d, 'day'), h && plural(h, 'hour'), mi && plural(mi, 'minute')].filter(Boolean).join(' ') + ' apart';
 }
+const usdView = () => batteries() && showPrice && priceView();
+// the dollar rows cover only the hours or days with both a price and charging data: say so when some are missing
+function usdGap(n, all) {
+  if (!usdView() || !n || V.kind === 'live' || n === all) return [];
+  return [el$('p', 'sub', `Battery dollars cover the ${n} of ${plural(all, V.kind === 'day' ? 'day' : 'hour')} that are complete, with a price and charging data.`)];
+}
 function drawRead(vis, box = $('mix-read')) {
   const {A, B} = V, out = [], h = (t, s) => { const e = el$('h3'); e.append(...[].concat(t)); out.push(e); if (s) out.push(el$('p', 'sub', s)); };
   const at = (P, u) => stamp(P, u, true), pts = sharePct ? ' pts = percentage points.' : '';
@@ -1277,8 +1294,11 @@ function drawRead(vis, box = $('mix-read')) {
       rows.push({name: one ? 'Batteries charging' : 'Average battery charging', cells: [gw(r.Charge)], wide: true, cls: 'sep'});
       const top = d3.greatest(A.rows, chargeOf);
       if (!one) rows.push({name: 'Most charging', cells: [`${gw(top.Charge)} · ${wn(top)}`], wide: true});
+      const $s = A.rows.filter(costed);
+      if (!one && usdView() && $s.length) for (const [name, f] of USD_ROWS) { const v = d3.sum($s, f); rows.push({name, cells: [money(v, Math.abs(v) >= 1e6, true)], wide: true}); }
     }
     out.push(table(['', 'Power', 'Share'], rows));
+    if (!one) out.push(...usdGap(A.rows.filter(costed).length, A.rows.length));
   } else if (!B) {
     const [p, q] = vis.map((v) => v.p);
     h('What changed between the markers', apart(p, q) + holes(A, p, q) + '.' + pts);
@@ -1299,13 +1319,19 @@ function drawRead(vis, box = $('mix-read')) {
       rows.push(two('Wind + solar share', sum(['Wind', 'Solar']), pct, ppts, 'sep'), two('Carbon-free share', sum(['Wind', 'Solar', 'Nuclear', 'Hydro']), pct, ppts));
       if (co2) rows.push({...co2, cls: ''});
       if (bat) rows.push({...bat, cls: ''});
+      const $p = both.filter((p) => costed(p.ra) && costed(p.rb));
+      if (usdView() && $p.length) for (const [name, f] of USD_ROWS) {
+        const x = d3.sum($p, (p) => f(p.ra)), y = d3.sum($p, (p) => f(p.rb)), m = Math.max(Math.abs(x), Math.abs(y)) >= 1e6, u = m ? 1e5 : 1e3;
+        const d = (Math.round(x / u) - Math.round(y / u)) * u;
+        rows.push({name, cells: [money(x, m), money(y, m), (d > 0 ? '+' : d ? '' : '±') + money(d, m)]});
+      }
       const ha = d3.greatest(ra, totalOf), hb = d3.greatest(rb, totalOf), name = V.kind === 'day' ? 'Busiest day' : 'Busiest hour';
       rows.push({name, cls: 'wrap', cells: [`${gw(totalOf(ha))}, ${stamp(A, ha.u)}`, `${gw(totalOf(hb))}, ${stamp(B, hb.u)}`, diff(totalOf(ha), totalOf(hb), gw)]});
       if (price) {
         rows.push(price);
         if (pa.length) for (const [n, f] of [['Highest', d3.max], ['Lowest', d3.min]]) { const x = f(pa, (r) => r.mec), y = f(pb, (r) => r.mec); rows.push({name: `${n} ${V.kind === 'day' ? 'daily' : 'hourly'} price`, cells: [usd(x), usd(y), diff(x, y, usd)]}); }
       }
-      out.push(table(['', A.label, B.label, 'Difference'], rows));
+      out.push(table(['', A.label, B.label, 'Difference'], rows), ...usdGap($p.length, both.length));
       if (price && !lone && pa.length < both.length) out.push(el$('p', 'sub', pa.length ? `Prices compare only the ${plural(pa.length, V.kind === 'day' ? 'day' : 'hour')} that ${pa.length === 1 ? 'has' : 'have'} a price in both periods.` : 'No day or hour has a price in both periods.'));
     }
   } else if (vis.length === 1) {

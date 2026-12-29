@@ -183,6 +183,13 @@ Energy-transition charts and a live MISO grid page.
   CHARGE_FROM = first day each grid reported charging (CAISO 2023-01-01, ERCOT and `all` 2024-10-24, NW 2024-11-19, SE 2025-01-08, MISO
   2025-01-16, SW 2025-03-20, FLA 2025-10-29, CAR 2025-10-31). ISO-NE, SPP, PJM, NYISO and TVA report none.
   `--charge-only` re-reads all of EIA's files and changes nothing but the charging.
+- Dollars (2026-12-29, user: charging cost and discharge value from the wholesale price): "Battery charging cost (est.)" and "Battery supply
+  value (est.)" in the averages and comparison tables = sum over hours (5 minutes today) of GW x that moment's price, totals not averages. Longer
+  views use `battery_usd` = {day: [cost, value]} from <grid>_history.json (battery_usd() in update_grid_history.py): average charging x
+  average price would be wrong, since batteries charge when power is cheap. Only hours or days with price and charging (usdGap says how many);
+  hidden with the price or battery switch off and on grids without prices. MISO, ERCOT, CAISO only.
+  MISO's past dollars use EIA's supply too ("s" in its month files, `supply_hourly`): its own report's supply is ~30% higher than EIA's net,
+  which put 105% of the charged energy back out (ERCOT 79%, CAISO 87%, MISO on EIA alone 80%).
 
 ### GW / % switch
 - #useg switches the generation chart between gigawatts and each source's share (`sharePct`, localStorage miso-grid:units =
