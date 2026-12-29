@@ -128,6 +128,8 @@ Energy-transition charts and a live MISO grid page.
 - EIA grids' header (2026-12-19, user: "right now" is misleading for 18-hour-old data): h1 "<name> grid" + "Recent
   hours, as reported to EIA", lede in the past tense naming the hour, "Data through … (N hours ago)", the stale dot
   only after 30 hours. Lede for every grid: biggest source, then wind and solar.
+- Demand forecast on `all` and `nw` (trimForecast, 2026-12-29): utilities' forecasts end at midnight in their own time zones, so the last
+  hours are partial sums (500 -> 54 GW). The page ends the line at the first fall over 10% in the last 6 hours.
 - Fuel lists: other grids' history uses ALL_FUELS (9 fuels); live rows are filled to all 9 and GEN = fuels
   used today or in the history (setGen).
 - Why a proxy: NYISO and ISO-NE send no CORS headers. Sources (all public, no keys):

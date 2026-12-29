@@ -1876,6 +1876,15 @@ function showUpdated(ok, partly) {
     : `Updated ${fmtFull.format(lastOk)} ${G().tzName}${partly ? ' (some data unavailable)' : ''}`;
 }
 // one request returns everything for the grid; see worker/src/index.js for the shape
+// Lower 48 and Northwest: utilities forecast to midnight in their own time zones, so the forecast's last hours are sums of
+// only some of them, a cliff that isn't real. End it before the first fall of over 10% in an hour (real ones stay under) there.
+function trimForecast(rows) {
+  if (GRID !== 'all' && GRID !== 'nw') return rows;
+  const f = rows.filter((r) => r.f !== null), k = f.findIndex((r, i) => i >= f.length - 6 && i > 0 && r.a === null && r.f < f[i - 1].f * .9);
+  if (k < 0) return rows;
+  const cut = new Set(f.slice(k));
+  return rows.filter((r) => !cut.has(r));
+}
 async function loadProxy() {
   const g = GRID;
   let d = null;
@@ -1897,7 +1906,7 @@ async function loadProxy() {
     });
     const med = d3.median(rows, totalOf);
     state.mix = rows.filter((r) => totalOf(r) > 0.6 * med);
-    state.load = d.load.map(([t, a, f]) => ({t: new Date(t), a, f}));
+    state.load = trimForecast(d.load.map(([t, a, f]) => ({t: new Date(t), a, f})));
     state.ws = d.ws ? d.ws.map(([t, wa, wf, sa, sf]) => ({t: new Date(t), wa, wf, sa, sf})) : null;
     state.hubs = d.hubs.map(([hub, p]) => ({hub, p}));
     state.snap = d.snap;
