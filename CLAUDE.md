@@ -100,8 +100,13 @@ Energy-transition charts and a live MISO grid page.
   TH_NP15_GEN-APND, MCE, 15 days per request, 6 s apart (429 otherwise). A standard-time day's last hour can
   be in the next day's file, so the next day is fetched too. Normal runs fetch at most 60 days per grid; the
   full backfill takes about an hour (CAISO). OASIS keeps only ~39 months, so CAISO prices start 2023-09-07
-  (PRICE_KEPT_DAYS stops retries); NYISO's own July 2026 zip lacks 19 days, so those have no price. The page shows these via GRIDS[id].histPrices. ERCOT (archive
-  needs an account), PJM (key) and SPP have no history prices.
+  (PRICE_KEPT_DAYS stops retries); NYISO's own July 2026 zip lacks 19 days, so those have no price. The page shows these via GRIDS[id].histPrices.
+  ERCOT (2026-12-29; no account needed, unlike its API archive): real-time hub average HB_HUBAVG, the same series as the live line
+  (checked: equal to the cent). Lists: www.ercot.com/misapp/servlets/IceDocListJsonWS?reportTypeId=13061 (one zipped workbook per
+  year since 2010, sheet per month, the current year's renewed about weekly) and 12301 (each 15-minute interval's file, kept ~7 days,
+  fills the days since the workbook); files: misdownload/servlets/mirDownload?doclookupId=<DocID>. Central prevailing time, hour
+  ending, flag Y = the repeated hour. `--prices-only` fills missing prices without reading EIA's files (backfills).
+  PJM (key) and SPP have no history prices.
   Workflow .github/workflows/update-grid-history.yml, daily 16:37 UTC, concurrency group data-commit.
 - "All grids" (grid id `all`, top of the picker, #grid=all): the Lower 48. Live = EIA respondent US48 in the Worker's
   EIA group (eiaSource('US48'); it also returns `regions` = each of EIA's 13 regions' mix in the latest hour all
@@ -151,11 +156,11 @@ Energy-transition charts and a live MISO grid page.
   finished "ok", so the 10 ms limit isn't enforced run by run. New cron schedules took ~10 minutes to start. Local runner without wrangler: node worker/dev/local.mjs 8787, page with
   ?proxy=http://127.0.0.1:8787 (honoured only on localhost). Deploy steps in worker/README.md.
 - Not built yet: PJM's live 5-minute data and prices (needs its Data Miner key, which the user is
-  requesting), ERCOT history prices (account), SPP prices (portal blocks Cloudflare).
+  requesting), SPP prices (portal blocks Cloudflare).
 
 ### Price switch
 - The "Price" checkbox (#price-on, `showPrice`, localStorage miso-grid:price = on|off), hidden where the view has no prices
-  (priceView(): EIA grids; ERCOT except today). Off: no price strip, chart or table rows, and needsMec() is false, so MISO's
+  (priceView(): EIA grids). Off: no price strip, chart or table rows, and needsMec() is false, so MISO's
   ~9 MB today price file isn't fetched until it's switched back on.
 
 ### CO2 intensity (2026-12-27, user: like the price, estimated from average values per source)

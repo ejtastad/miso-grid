@@ -10,28 +10,31 @@ Writes, for each grid, the same shapes the page already reads for MISO:
   docs/data/hourly/<grid>/YYYY-MM.json every day's 24 hours
 Days are the grid's own local STANDARD time (no daylight saving), so every day has 24 hours.
 Prices (hourly marginal energy cost, mec_status 2 = final) come from the operators' public archives for
-NYISO, ISO-NE and CAISO; the other grids have none (mec = null, mec_status = 0). ERCOT's archive needs an
-account and PJM's an API key.
+NYISO, ISO-NE, CAISO and ERCOT (its hub average price); the other grids have none (mec = null, mec_status = 0).
+PJM's needs an API key.
 
 Also writes "all" (the Lower 48: the sum of EIA's 13 regions) with each region's daily average.
 
 Usage: python scripts/update_grid_history.py          # the current six-month file (+ the previous one early in a half)
        python scripts/update_grid_history.py --all    # every file since 2023 (first run / rebuild)
+       python scripts/update_grid_history.py --prices-only   # no EIA files: only fill in missing prices
        add --only all (or --only nyiso,all) to write just those grids
 """
 import csv
 import io
 import json
+import re
 import statistics
 import sys
 import time
 import urllib.error
 import urllib.request
 import zipfile
-from zoneinfo import ZoneInfo
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 BASE = "https://www.eia.gov/electricity/gridmonitor/sixMonthFiles/"
 UA = {"User-Agent": "miso-grid-history-updater/1.0 (+https://github.com/ejtastad/miso-grid)"}   # EIA 403s browser-like UAs
@@ -69,7 +72,6 @@ OTHER_IS_BATTERY = {"CISO"}
 # ---------- prices: {date: {hour index: mec}} in the grid's standard time ----------
 EASTERN = ZoneInfo("America/New_York")
 PRICE_UA = {"User-Agent": "Mozilla/5.0 (compatible; miso-grid history; github.com/ejtastad/miso-grid)"}   # ISO-NE redirects plain tool names
-PRICE_GRIDS = {"nyiso", "isone", "caiso"}
 PRICE_FETCH_DAYS = 60      # a normal run fetches prices for at most this many days per grid (--all: no limit)
 PRICE_KEPT_DAYS = {"caiso": 1150}   # CAISO OASIS keeps only ~39 months of five-minute prices: don't ask for older days
 
@@ -182,7 +184,62 @@ def prices_caiso(days, std):
     return out
 
 
-PRICE_SOURCES = {"nyiso": prices_nyiso, "isone": prices_isone, "caiso": prices_caiso}
+CENTRAL = ZoneInfo("America/Chicago")
+ERCOT_LIST = "https://www.ercot.com/misapp/servlets/IceDocListJsonWS?reportTypeId="
+ERCOT_DOC = "https://www.ercot.com/misdownload/servlets/mirDownload?doclookupId="
+def prices_ercot(days, std):
+    """ERCOT real-time hub average price (HB_HUBAVG, every 15 minutes), the same series as the page's live line.
+    Public, no account: report 13061 is one workbook per year (a sheet per month, renewed about weekly); report
+    12301 has each interval's own small file for the last week, for the days the workbook doesn't have yet."""
+    docs = lambda rid: [d["Document"] for d in json.loads(get(ERCOT_LIST + rid))["ListDocsByRptTypeRes"]["DocumentList"]]
+    inner = lambda raw: (lambda z: z.read(z.namelist()[0]))(zipfile.ZipFile(io.BytesIO(raw)))
+    got = {}   # interval start (UTC) -> price
+    def add(day, he, quarter, repeated, v):   # delivery hour ending 1-24, quarter 1-4, Central prevailing time
+        t = datetime(day.year, day.month, day.day, int(he) - 1, 15 * (int(quarter) - 1), tzinfo=CENTRAL, fold=int(repeated == "Y"))
+        got[t.astimezone(timezone.utc)] = float(v)
+    us = lambda s: datetime.strptime(s, "%m/%d/%Y").date()
+
+    years = {d["FriendlyName"][-4:]: d for d in docs("13061")}
+    for y in sorted({d.year for d in days}):
+        doc = years.get(str(y))
+        want = {d.month for d in days if d.year == y and doc and d.isoformat() <= doc["PublishDate"][:10]}
+        if not want:
+            continue
+        with zipfile.ZipFile(io.BytesIO(inner(get(ERCOT_DOC + doc["DocID"])))) as x:
+            strings = ["".join(re.findall(r"<t[^>]*>([^<]*)</t>", si)) for si in re.findall(r"<si>(.*?)</si>", x.read("xl/sharedStrings.xml").decode(), re.S)]
+            hub = f"<v>{strings.index('HB_HUBAVG')}</v>"
+            for mo in sorted(want):
+                name = f"xl/worksheets/Sheet{mo}.xml"
+                if name not in x.namelist():
+                    continue
+                for row in x.read(name).decode().split("</row>"):
+                    if hub not in row:
+                        continue
+                    c = [strings[int(v)] if ' t="s"' in a else v for a, v in re.findall(r"<c( [^>]*)><v>([^<]*)</v>", row)]
+                    if len(c) < 7 or c[4] != "HB_HUBAVG":
+                        continue
+                    # Delivery Date, Hour, Interval, Repeated Hour Flag, Settlement Point Name, Type, Price
+                    add(us(c[0]), float(c[1]), float(c[2]), c[3], c[6])
+
+    have = defaultdict(int)
+    for t in got:
+        have[t.astimezone(CENTRAL).date()] += 1
+    names = {(d - timedelta(days=k)).strftime("%Y%m%d") for d in days if have[d] < 92 for k in (0, -1)}   # named by interval end
+    recent = [d for d in docs("12301") if d["FriendlyName"].endswith("_csv") and d["FriendlyName"].split("_")[1] in names] if names else []
+    def one(d):
+        raw = get(ERCOT_DOC + d["DocID"])
+        return [r for r in csv.DictReader(io.StringIO(inner(raw).decode("utf-8-sig"))) if r["SettlementPointName"] == "HB_HUBAVG"] if raw else []
+    with ThreadPoolExecutor(4) as pool:
+        for rows in pool.map(one, recent):
+            for r in rows:
+                add(us(r["DeliveryDate"]), r["DeliveryHour"], r["DeliveryInterval"], r["DSTFlag"], r["SettlementPointPrice"])
+    out = {}
+    for t, v in sorted(got.items()):
+        put(out, t, std, v)
+    return out
+
+
+PRICE_SOURCES = {"nyiso": prices_nyiso, "isone": prices_isone, "caiso": prices_caiso, "ercot": prices_ercot}
 
 
 def halves(all_files, today):
@@ -324,7 +381,8 @@ def main():
     only = sys.argv[sys.argv.index("--only") + 1].split(",") if "--only" in sys.argv else None
     acc = {g: defaultdict(lambda: defaultdict(float)) for g in GRIDS}
     acc["_ba"] = defaultdict(dict)   # (region, balancing authority) -> utc hour -> {fuel: MW}
-    for name in halves(all_files, today):
+    prices_only = "--prices-only" in sys.argv
+    for name in [] if prices_only else halves(all_files, today):
         print("reading", name, flush=True)
         read_file(fetch(name), acc)
     cutoff = None if all_files else today - timedelta(days=REWRITE_DAYS)
@@ -373,7 +431,7 @@ def main():
             save(p, {"updated": stamp, **hist})
         print(f"{g}: {len(ds)} days, {ds[0] if ds else '-'} to {ds[-1] if ds else '-'}")
 
-    if not only or "all" in only:
+    if not prices_only and (not only or "all" in only):
         build_all(acc, cutoff, stamp)
 
 

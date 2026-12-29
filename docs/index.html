@@ -428,6 +428,7 @@ for (const id of ['se', 'car', 'fla', 'ten', 'nw', 'sw', 'all']) GRIDS[id].nomar
 // grids whose history has prices (scripts/update_grid_history.py)
 GRIDS.nyiso.histPrices = 'History prices are hourly real-time marginal energy cost from NYISO\'s price archive (the median of its 11 zones).';
 GRIDS.isone.histPrices = 'History prices are hourly real-time marginal energy cost from ISO-NE\'s final price reports (the hub\'s energy component).';
+GRIDS.ercot.histPrices = 'History prices are ERCOT\'s real-time hub average price from its public yearly price files, averaged by hour.';
 GRIDS.caiso.histPrices = 'History prices are CAISO\'s five-minute real-time marginal energy cost at the NP15 hub (OASIS), averaged by hour; OASIS keeps them only from September 2023.';
 let GRID = GRIDS[window.__grid] && (window.__grid === 'miso' || PROXY) ? window.__grid : 'miso';
 const G = () => GRIDS[GRID];
