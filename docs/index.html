@@ -91,7 +91,7 @@ button:focus-visible{outline:2px solid var(--wind);outline-offset:2px}
     </select>
   </label>
   <p class="lede" id="lede">Loading the latest numbers&hellip;</p>
-  <p class="meta"><span><span class="dot" id="dot"></span><span id="updated">Connecting</span></span><span id="cadence">Refreshes every 5 minutes</span><button id="refresh" type="button">Refresh now</button></p>
+  <p class="meta"><span><span class="dot" id="dot"></span><span id="updated">Connecting</span></span><span id="cadence">Refreshes every 5 minutes</span></p>
 </header>
 
 <style>
@@ -2073,7 +2073,6 @@ function setGrid(g) {
 }
 $('grid').addEventListener('change', (e) => setGrid(e.target.value));
 applyGrid();
-$('refresh').addEventListener('click', () => load());
 // charts depend only on the page width; height changes come from our own redraws, so ignore them
 const mainEl = document.querySelector('main');
 let rt, lastW = mainEl.clientWidth;
