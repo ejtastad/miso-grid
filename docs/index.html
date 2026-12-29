@@ -350,19 +350,34 @@ footer a{color:inherit}
 #snap::backdrop{background:rgba(0,0,0,.45)}
 #snap p{margin:0 0 10px;font-size:16px;font-weight:500}
 #snap img{display:block;max-width:100%;max-height:50vh;margin:0 auto 14px;border:1px solid var(--line);border-radius:8px}
-#snap .row{display:flex;justify-content:flex-end;gap:10px}
+#snap-imgs.many{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x proximity;margin-bottom:14px}
+#snap-imgs.many img{flex:0 0 84%;width:84%;max-height:none;margin:0;scroll-snap-align:start}
+#snap .row{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px}
 #snap .go{background:var(--ink);color:var(--panel);border-color:var(--ink)}
 .snapcap{margin:12px 0 0;font-size:12px;color:var(--mute)}
 .snaphead{margin:0 0 8px;font-size:15px;font-weight:700;color:var(--ink)}
 .tile .snaphead{font-size:14px;margin-bottom:4px}
+.shots{position:fixed;left:-4000px;top:0;pointer-events:none}
+.card.shot{display:flex;flex-direction:column;padding:20px 22px 16px;border:0;border-radius:0;overflow:hidden}
+.card.shot h2,.card.shot .sub{padding:0}.shot h2{font-size:21px;line-height:1.3}
+.shot .when{margin:2px 0 10px;font-size:15.5px;font-weight:500;color:var(--mute)}
+.shot .body{flex:none}.shot .chart{min-height:0}
+.shot .snapcap{margin-top:auto;padding-top:10px}
+.shot .note{margin:8px 0 0}
+.shot .nums{font-size:14px}.shot .nums th,.shot .nums td{padding-left:10px}.shot .nums thead th{font-size:13px}
+.shot .nums tbody th.src{padding-left:18px}
+.shotkey{display:flex;flex-wrap:wrap;gap:2px 14px;margin:0 0 10px;padding:0;list-style:none;font-size:13.5px;font-variant-numeric:tabular-nums}
+.shotkey .lead{color:var(--mute)}
+.shotkey i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.shotkey b{font-weight:500}
 .snapping .seg,.snapping .step,.snapping .tip,.snapping .ctrls,.snapping .markbar,.snapping .about,.snapping .rule{display:none!important}
 #c-map.chart svg .rg{transition:none}.snapping #c-map svg .rg{stroke:var(--panel)!important;stroke-width:2.4px!important}
 .snapping #c-map svg .pl{stroke:var(--panel)!important;stroke-width:.4px!important}
 </style>
 <dialog id="snap" aria-labelledby="snap-q">
   <p id="snap-q">Download this as an image?</p>
-  <img id="snap-img" alt="Preview of the image">
-  <div class="row"><button type="button" id="snap-no">Cancel</button><button type="button" class="go" id="snap-yes">Download</button></div>
+  <div id="snap-imgs"></div>
+  <div class="row"><button type="button" id="snap-no">Cancel</button><button type="button" id="snap-one" hidden>Chart only</button><button type="button" class="go" id="snap-yes">Download</button></div>
 </dialog>
 
 <script src="vendor/d3-7.9.0.min.js" integrity="sha512-vc58qvvBdrDR4etbxMdlTt4GBQk1qjvyORR2nrsPsFPyrs+/u5c3+1Ct6upOgdZoIl7eq6k3a1UPDSNAQi/32A=="></script>
@@ -808,10 +823,10 @@ function stripsFor(ps, mi, wait) {
   return out;
 }
 // stacked generation by source; below it, on the same time axis, the price and the CO2 intensity in their own strips.
-// o: {H (plot height), max, u0, u1, strips (from stripsFor), which ('A' | 'B'), label}
+// o: {H (plot height), top (room for the marker handles), stripH, stripGap, max, u0, u1, strips (from stripsFor), which ('A' | 'B'), label}
 function stackChart(box, P, o) {
-  const W = box.clientWidth || 600, m = {t: 32, r: 10, b: 24, l: 48}, SH = 84, top = m.t, bottom = top + o.H;
-  const strips = o.strips.map((s, i) => ({...s, top: bottom + 40 + i * (SH + 40)})), end = strips.length ? strips.at(-1).top + SH : bottom, H = end + m.b;
+  const W = box.clientWidth || 600, m = {t: o.top || 32, r: 10, b: 24, l: 48}, SH = o.stripH || 84, SG = o.stripGap || 40, top = m.t, bottom = top + o.H;
+  const strips = o.strips.map((s, i) => ({...s, top: bottom + SG + i * (SH + SG)})), end = strips.length ? strips.at(-1).top + SH : bottom, H = end + m.b;
   const {svg, tip} = newSvg(box, W, H, o.label);
   const x = d3.scaleLinear().domain([o.u0, o.u1]).range([m.l, W - m.r]);
   const y = d3.scaleLinear().domain(sharePct ? [0, 1] : [0, o.max]).range([bottom, top]);
@@ -842,8 +857,8 @@ function stackChart(box, P, o) {
     dots: (p) => { const r = o.which === 'B' ? p.rb : p.ra; return r ? [[y(sharePct ? 1 : totalOf(r))], ...strips.filter((s) => s.y && s.val(r) !== null).map((s) => [s.y(s.val(r))])].map((d) => d[0]) : []; }});
 }
 // two periods' prices (or CO2) on one chart: solid = the first, dashed = the second
-function stripCompare(box, A, B, s, u1) {
-  const W = box.clientWidth || 600, m = {t: 10, r: 10, b: 24, l: 48}, end = m.t + 130;
+function stripCompare(box, A, B, s, u1, h = 130) {
+  const W = box.clientWidth || 600, m = {t: 10, r: 10, b: 24, l: 48}, end = m.t + h;
   const {svg, tip} = newSvg(box, W, end + m.b, `Line chart of the ${s.head.replace(/^W/, 'w')}, ${A.label} and ${B.label}`);
   const x = d3.scaleLinear().domain([0, u1]).range([m.l, W - m.r]), y = d3.scaleLinear().domain(s.dom).range([end, m.t]).clamp(true);
   drawYAxis(svg, y, W, m.l, m.r, 4, s.tick);
@@ -853,6 +868,12 @@ function stripCompare(box, A, B, s, u1) {
   drawXAxis(svg, x, end, W, m.l, m.r, xTicks(A.n >= B.n ? A : B, 0, u1, W - m.l - m.r).map((k) => (A.dates.length > 1 && A.kind === 'hour' ? {...k, s: `Day ${Math.floor(k.u / 24) + 1}`} : A.kind === 'day' && !sameDates(A, B) ? {...k, s: `Day ${k.u + 1}`} : k)));
   addChart({box, svg, tip, x, W, l: m.l, r: m.r, top: m.t, end, handles: false, which: 'P', strip: s,
     dots: (p) => [p.ra, p.rb].filter((r) => r && s.val(r) !== null).map((r) => y(s.val(r)))});
+}
+function stripHead(s, a, b) {   // a compared strip's heading and its solid / dashed key
+  const h = el$('h3', '', s.head), lg = el$('ul', 'keys');
+  h.append(el$('span', 'unit', ' ' + s.unit));
+  [[a, ''], [b, 'dash']].forEach(([p, c]) => { const li = el$('li'); li.append(el$('i', c), p.label); lg.append(li); });
+  return [h, lg];
 }
 const sameDates = (A, B) => A.dates[0].slice(5) === B.dates[0].slice(5);   // the same calendar dates in two years
 
@@ -913,19 +934,16 @@ async function drawMix() {
   const vals = [a, b].filter(Boolean).flatMap((p) => p.prices.map((q) => q.v));
   const mi = showPrice && priceView() && vals.length ? mecDomain(vals) : null;
   const max = d3.max([a, b].filter(Boolean), (p) => d3.max(p.rows, totalOf)) * 1.02;
+  Object.assign(V, {mi, max, wait: !b && !mi && needsMec() && !state.mecErr});
   const box = (head, cls) => { if (head) el.append(el$('h3', '', head)); const c = el$('div', 'plot' + (cls || '')); el.append(c); return c; };
   const desc = (p) => `Stacked chart of electricity made in ${place()} by source, ${p.label}${sharePct ? ', as shares' : ', in gigawatts'}`;
   if (!b) {
-    const wait = !mi && needsMec() && !state.mecErr;
-    stackChart(box(), a, {H: 270, max, u0: live ? a.rows[0].u : 0, u1: live ? a.rows.at(-1).u : a.n - 1, which: 'A', strips: stripsFor([a], mi, wait), label: desc(a)});
+    stackChart(box(), a, {H: 270, max, u0: live ? a.rows[0].u : 0, u1: live ? a.rows.at(-1).u : a.n - 1, which: 'A', strips: stripsFor([a], mi, V.wait), label: desc(a)});
   } else {
     const u1 = Math.max(a.n, b.n) - 1;
     [a, b].forEach((p, k) => stackChart(box(p.label), p, {H: 190, max, u0: 0, u1, which: 'AB'[k], strips: [], label: desc(p)}));
     for (const s of stripsFor([a, b], mi, false)) {
-      const h = el$('h3', '', s.head), lg = el$('ul', 'keys');
-      h.append(el$('span', 'unit', ' ' + s.unit));
-      [[a, ''], [b, 'dash']].forEach(([p, c]) => { const li = el$('li'); li.append(el$('i', c), p.label); lg.append(li); });
-      el.append(h, lg);
+      el.append(...stripHead(s, a, b));
       stripCompare(box(), a, b, s, u1);
     }
   }
@@ -1108,6 +1126,9 @@ function showTip(c, q) {
 function paintMarks() {
   if (!V) return;
   const vis = visMarks();
+  paintCharts(vis); drawRead(vis); drawBar(vis);
+}
+function paintCharts(vis) {
   for (const c of V.charts) {
     const xs = vis.map((v) => c.x(V.us[v.idx]));
     if (c.names && !(drag && drag.moved)) c.names(xs);   // they settle after a drag, not during it
@@ -1148,7 +1169,6 @@ function paintMarks() {
       t.style('display', side ? null : 'none').attr('text-anchor', side < 0 ? 'end' : 'start').attr('x', x + side * 17);
     });
   }
-  drawRead(vis); drawBar(vis);
 }
 
 // ---------- the numbers beside the chart: averages, or the values at the markers; also the colour key ----------
@@ -1194,8 +1214,8 @@ function apart(p, q) {
   const min = Math.round(ms / 60000), d = Math.floor(min / 1440), h = Math.floor(min % 1440 / 60), mi = min % 60;
   return [d && plural(d, 'day'), h && plural(h, 'hour'), mi && plural(mi, 'minute')].filter(Boolean).join(' ') + ' apart';
 }
-function drawRead(vis) {
-  const box = $('mix-read'), {A, B} = V, out = [], h = (t, s) => { const e = el$('h3'); e.append(...[].concat(t)); out.push(e); if (s) out.push(el$('p', 'sub', s)); };
+function drawRead(vis, box = $('mix-read')) {
+  const {A, B} = V, out = [], h = (t, s) => { const e = el$('h3'); e.append(...[].concat(t)); out.push(e); if (s) out.push(el$('p', 'sub', s)); };
   const at = (P, u) => stamp(P, u, true), pts = sharePct ? ' pts = percentage points.' : '';
   box.hidden = false;
   if (!B && vis.length < 2) {
@@ -2084,17 +2104,10 @@ function loadH2i() {
   });
   return h2i;
 }
-async function snapshot(el) {
-  const lib = await loadH2i();
-  // the grid on top (unless the card's own title names it) and a caption below, so the image says what and when, wherever it ends up
-  const head = el$('p', 'snaphead', G().title || G().name + ' grid');
-  const cap = el$('p', 'snapcap', `${$('updated').textContent} · ejtastad.github.io/miso-grid`);
-  if (!['mix', 'plants'].includes(el.id)) el.prepend(head);
-  el.append(cap);
-  // buttons are hidden on the page itself while it is copied, so the layout closes up around them (the library
-  // copies each element's size as it is on screen); SVG lines styled by the stylesheet (map outlines, borders)
-  // get those styles written onto them, since the copy doesn't carry the stylesheet's SVG rules
-  el.classList.add('snapping');
+const snapCap = () => el$('p', 'snapcap', `${$('updated').textContent} · ejtastad.github.io/miso-grid`);
+// SVG parts styled by the stylesheet (map outlines, borders) get those styles written onto them, since the copy
+// doesn't carry the stylesheet's SVG rules; returns a function that puts them back
+function inlineSvg(el) {
   const PROPS = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-linejoin', 'opacity', 'paint-order', 'font-size', 'font-weight'];
   const saved = [];
   for (const n of el.querySelectorAll('svg *')) {
@@ -2102,13 +2115,111 @@ async function snapshot(el) {
     saved.push([n, n.getAttribute('style')]);
     for (const k of PROPS) { const v = cs.getPropertyValue(k); if (v) n.style.setProperty(k, v); }
   }
+  return () => { for (const [n, st] of saved) { if (st === null) n.removeAttribute('style'); else n.setAttribute('style', st); } };
+}
+// the images to save for a tile or card: one, except the generation card on narrow screens, where chart and table
+// are stacked and one image would be very tall
+async function snapshot(el) {
+  const lib = await loadH2i();
+  if (el.id === 'mix' && V && !matchMedia('(min-width:900px)').matches) return squareShots(lib);
+  // the grid on top (unless the card's own title names it) and a caption below, so the image says what and when, wherever it ends up
+  const head = el$('p', 'snaphead', G().title || G().name + ' grid'), cap = snapCap();
+  if (!['mix', 'plants'].includes(el.id)) el.prepend(head);
+  el.append(cap);
+  // buttons are hidden on the page itself while it is copied, so the layout closes up around them (the library
+  // copies each element's size as it is on screen)
+  el.classList.add('snapping');
+  const restore = inlineSvg(el);
   try {
     const bg = getComputedStyle(el).backgroundColor;
-    return await lib.toBlob(el, {pixelRatio: el.classList.contains('tile') ? 3 : 2, backgroundColor: bg});
+    return [await lib.toBlob(el, {pixelRatio: el.classList.contains('tile') ? 3 : 2, backgroundColor: bg})];
   } finally {
-    head.remove(); cap.remove(); el.classList.remove('snapping');
-    for (const [n, st] of saved) { if (st === null) n.removeAttribute('style'); else n.setAttribute('style', st); }
+    head.remove(); cap.remove(); el.classList.remove('snapping'); restore();
   }
+}
+
+// The generation card as square images, drawn again off screen: the chart with its own colour key, in a comparison
+// the price and CO2 lines, then the numbers (one image per table).
+const SHOT_PX = 2160;
+async function squareShots(lib) {
+  const host = el$('div', 'shots');
+  document.body.append(host);
+  try {
+    const pages = buildShots(host);   // in one go: a refresh in between would replace V
+    const out = [], bg = getComputedStyle(pages[0]).backgroundColor;
+    for (const p of pages) { inlineSvg(p); out.push(await lib.toBlob(p, {pixelRatio: SHOT_PX / p.offsetWidth, backgroundColor: bg})); }
+    return out;
+  } finally { host.remove(); }
+}
+function buildShots(host) {
+  const real = V, vis = visMarks(), {A, B, mi, max, wait} = V, strips = stripsFor([A, B].filter(Boolean), mi, wait), top = vis.length ? 32 : 14, pages = [];
+  const page = (...more) => {
+    const p = el$('section', 'card shot'), body = el$('div', 'body plots');
+    p.append(el$('h2', '', $('mix-title').textContent), el$('p', 'when', $('mix-when').textContent), ...more, body);
+    host.append(p); pages.push(p);
+    return {p, body};
+  };
+  const note = (p) => { const t = $('mix-note').textContent; if (t) p.append(el$('p', 'sub note', t)); };
+  // charts: draw(H) fills the body with plots H tall; the page grows only if they would get lower than min
+  const fill = ({p, body}, min, plots, draw) => {
+    const at = (W, H) => { p.style.width = W + 'px'; p.style.height = ''; V = {...real, charts: []}; body.replaceChildren(); draw(body, H); paintCharts(vis); return p.offsetHeight; };
+    for (let W = 600; ; W += 40) {
+      const H = Math.floor(min + (W - at(W, min)) / plots);
+      if (H < min && W < 1000) continue;
+      at(W, Math.max(min, H)); p.style.height = W + 'px';
+      return;
+    }
+  };
+  const plot = (body) => { const c = el$('div', 'chart plot'); body.append(c); return c; };
+  try {
+    const one = page(shotKey(vis));
+    if (!B || !strips.length) note(one.p);
+    one.p.append(snapCap());
+    if (!B) {
+      const live = A.kind === 'live';
+      fill(one, 150, 1, (body, H) => stackChart(plot(body), A, {H, top, stripH: 58, stripGap: 36, max, u0: live ? A.rows[0].u : 0, u1: live ? A.rows.at(-1).u : A.n - 1, which: 'A', strips, label: ''}));
+    } else {
+      const u1 = Math.max(A.n, B.n) - 1;
+      fill(one, 110, 2, (body, H) => [A, B].forEach((P, k) => { body.append(el$('h3', '', P.label)); stackChart(plot(body), P, {H, top, max, u0: 0, u1, which: 'AB'[k], strips: [], label: ''}); }));
+      if (strips.length) {
+        const two = page(); note(two.p); two.p.append(snapCap());
+        fill(two, 90, strips.length, (body, H) => { for (const s of strips) { body.append(...stripHead(s, A, B)); stripCompare(plot(body), A, B, s, u1, H); } });
+      }
+    }
+    V = real;
+    // numbers: the smallest square they fit in, so the text is as large as it can be
+    const read = el$('div', 'read');
+    drawRead(vis, read);
+    const sets = [[]];
+    for (const n of [...read.children]) { if (n.tagName === 'H4' && sets.at(-1).some((e) => e.tagName === 'TABLE')) sets.push([read.firstChild.cloneNode(true)]); sets.at(-1).push(n); }
+    for (const set of sets) {
+      const {p, body} = page();
+      body.className = 'body read'; body.append(...set); p.append(snapCap());
+      let W = B || vis.length > 1 ? 500 : 420;
+      for (; W < 1100; W += 10) { p.style.width = W + 'px'; if (p.offsetHeight <= W && p.scrollWidth <= W) break; }
+      p.style.height = W + 'px';
+    }
+  } finally { V = real; }
+  return pages;
+}
+// the chart image's colour key, with each source's part so the chart can stand alone
+function shotKey(vis) {
+  const {A, B} = V, ul = el$('ul', 'shotkey'), both = B ? V.pts.filter((p) => p.ra && p.rb) : [];
+  let lead = '', r = [], sep = '';
+  if (!B && !vis.length) { lead = 'Average share:'; r = [meanRow(A.rows)]; }
+  else if (!B && vis.length === 1) { lead = 'Share at marker 1:'; r = [vis[0].p.ra]; }
+  else if (!B) { lead = `Marker 1 → 2, ${sharePct ? 'share' : 'GW'}:`; r = vis.map((v) => v.p.ra); sep = ' → '; }
+  else if (!vis.length && both.length) { lead = `Average ${sharePct ? 'share' : 'GW'}, first vs second:`; r = [meanRow(both.map((p) => p.ra)), meanRow(both.map((p) => p.rb))]; sep = ' vs '; }
+  else if (vis.length === 1) { lead = `At the marker, ${sharePct ? 'share' : 'GW'}, first vs second:`; r = [vis[0].p.ra, vis[0].p.rb]; sep = ' vs '; }
+  if (lead) ul.append(el$('li', 'lead', lead));
+  const val = (o, k) => (!o ? '—' : r.length === 1 || sharePct ? pct(share(o, k)) : gw(o[k]).replace(/\s*GW$/, ''));
+  for (const k of shownFuels().reverse()) {
+    const li = el$('li'), i = el$('i'); i.style.background = COL[k] || 'var(--oth)';
+    li.append(i, fuelName(k) + ' ');
+    if (r.length) li.append(el$('b', '', r.map((o) => val(o, k)).join(sep)));
+    ul.append(li);
+  }
+  return ul;
 }
 const snapName = (el) => {
   const head = (el.id === 'mix' ? 'electricity ' + $('mix-when').textContent : (el.querySelector('h2, .k') || {}).textContent) || 'tile';
@@ -2136,42 +2247,51 @@ document.addEventListener('pointerup', () => { if (pressFired) setTimeout(() => 
 document.addEventListener('click', (e) => { if (pressFired) { pressFired = false; e.stopPropagation(); e.preventDefault(); } }, true);
 document.addEventListener('contextmenu', (e) => { if (e.target.closest('.tile, section.card') && (press || pressFired)) e.preventDefault(); });
 function askSnap(el) {
-  const d = $('snap'), img = $('snap-img');
-  $('snap-q').textContent = 'Making the image…'; img.hidden = true; $('snap-yes').disabled = true;
+  const d = $('snap'), box = $('snap-imgs');
+  for (const im of box.children) if (im.src.startsWith('blob:')) URL.revokeObjectURL(im.src);
+  $('snap-q').textContent = 'Making the image…'; box.replaceChildren(); $('snap-yes').disabled = true; $('snap-one').hidden = true;
+  $('snap-yes').hidden = false; $('snap-yes').textContent = 'Download'; $('snap-no').textContent = 'Cancel';
   d.showModal();
   const name = snapName(el);
-  snapJob = snapshot(el).then(async (blob) => {
-    if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
-    img.hidden = false;
+  const job = snapJob = snapshot(el).then(async (blobs) => {
+    const many = blobs.length > 1;
+    // in-app browsers (X, Facebook, Instagram…) drop downloads; a plain image can sometimes be saved by holding it
+    const srcs = await Promise.all(blobs.map((blob) => (IN_APP ? new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(blob); }) : URL.createObjectURL(blob))));
+    if (snapJob !== job) return null;   // another tile was pressed meanwhile
+    box.classList.toggle('many', many);
+    box.replaceChildren(...srcs.map((src, i) => { const im = el$('img'); im.src = src; im.alt = many ? `Preview of image ${i + 1} of ${srcs.length}` : 'Preview of the image'; return im; }));
+    box.scrollLeft = 0;
     if (IN_APP) {
-      // in-app browsers (X, Facebook, Instagram…) drop downloads; a plain image can sometimes be saved by holding it
-      img.src = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(blob); });
-      $('snap-q').textContent = 'This app\'s built-in browser can\'t download files. Press and hold the image to save it, or open the page in your browser (the ⋮ or share menu, then "Open in browser").';
+      $('snap-q').textContent = `This app's built-in browser can't download files. Press and hold ${many ? 'an' : 'the'} image to save it, or open the page in your browser (the ⋮ or share menu, then "Open in browser").`;
       $('snap-yes').hidden = true; $('snap-no').textContent = 'Close';
       return null;
     }
-    img.src = URL.createObjectURL(blob);
-    $('snap-q').textContent = 'Download this as an image?'; $('snap-yes').disabled = false;
-    $('snap-yes').hidden = false; $('snap-no').textContent = 'Cancel';
-    return {blob, name};
-  }, (err) => { console.warn('snapshot', err); $('snap-q').textContent = 'Couldn\'t make the image.'; return null; });
+    $('snap-q').textContent = many ? `Download as ${blobs.length} square images?` : 'Download this as an image?';
+    $('snap-yes').textContent = many ? `All ${blobs.length} images` : 'Download';
+    $('snap-one').hidden = !many; $('snap-yes').disabled = false;
+    return blobs.map((b, i) => new File([b], many ? name.replace(/\.png$/, `-${i + 1}.png`) : name, {type: 'image/png'}));
+  }).catch((err) => { console.warn('snapshot', err); if (snapJob === job) $('snap-q').textContent = 'Couldn\'t make the image.'; return null; });
 }
 $('snap-no').addEventListener('click', () => $('snap').close());
 $('snap').addEventListener('click', (e) => { if (e.target === $('snap')) $('snap').close(); });   // backdrop
-$('snap-yes').addEventListener('click', async () => {
-  const r = await snapJob;
-  if (!r) return;
-  const file = new File([r.blob], r.name, {type: 'image/png'});
-  // phones: the share sheet has "Save Image"; elsewhere, a plain download
-  if (matchMedia('(pointer: coarse)').matches && navigator.canShare && navigator.canShare({files: [file]})) {
-    try { await navigator.share({files: [file]}); $('snap').close(); return; }
+async function saveShots(n) {
+  const files = (await snapJob || []).slice(0, n);
+  if (!files.length) return;
+  // phones: the share sheet has "Save Image"; elsewhere, plain downloads
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare && navigator.canShare({files})) {
+    try { await navigator.share({files}); $('snap').close(); return; }
     catch (err) { if (err.name === 'AbortError') return; }
   }
-  const a = el$('a'); a.href = URL.createObjectURL(r.blob); a.download = r.name;
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  for (const f of files) {
+    const a = el$('a'); a.href = URL.createObjectURL(f); a.download = f.name;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    if (files.length > 1) await new Promise((ok) => setTimeout(ok, 250));   // browsers can drop downloads started all at once
+  }
   $('snap').close();
-});
+}
+$('snap-yes').addEventListener('click', () => saveShots(Infinity));
+$('snap-one').addEventListener('click', () => saveShots(1));
 
 load();
 if (period !== 'today') loadHistory();   // otherwise it is fetched right after the live data

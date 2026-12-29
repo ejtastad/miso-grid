@@ -187,6 +187,14 @@ Energy-transition charts and a live MISO grid page.
   navigator.share get the share sheet (Save Image), others a plain download. In-app browsers (IN_APP: X, Facebook, Instagram, LinkedIn, TikTok, Snapchat, Line, Android "; wv)") drop downloads, so there the dialog shows the image as a data URL (hold to save) and says to open the page in a browser. The click that ends a long press is
   swallowed so it doesn't also open a day or a grid.
 
+- Generation card on narrow screens (under 900 px, where chart and table stack; 2026-12-29, user: one very tall image doesn't share
+  well): square images instead, 2160 px (squareShots / buildShots). They are drawn again off screen (.shots) with the page's own
+  chart functions, V swapped for the moment and restored in the same tick: 1 = chart(s) with a colour key that carries each source's
+  numbers (shotKey), in a comparison 2 = price and CO2 lines, last = the table, one image per table (two in a comparison with two
+  markers, so 4 at most, X's limit). Table pages take the smallest square the table fits in, so text is as large as it can be.
+  The dialog previews them side by side: "Chart only" saves the first, "All N images" shares or downloads all. Wide screens still
+  save the card as one image (chart left, table right).
+
 ### Daily history update (GitHub Actions)
 - .github/workflows/update-history.yml runs daily 12:41 UTC (and on demand). It runs
   scripts/update_history.py, which fills in missing market days from MISO's market reports:
